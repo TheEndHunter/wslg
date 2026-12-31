@@ -489,6 +489,10 @@ COPY --from=dev /work/vendor/FreeRDP/LICENSE /usr/share/doc/FreeRDP/LICENSE
 # copy the documentation and licensing information for mesa
 COPY --from=dev /work/vendor/mesa/docs /usr/share/doc/mesa/
 
+# WSLGd shares /usr/share/doc at /mnt/wslg/doc. Run this opt-in launcher
+# in the user distribution, where Waydroid and the session bus live.
+COPY samples/waydroid/wslg_waydroid.py samples/waydroid/README.md /usr/share/doc/wslg/waydroid/
+
 COPY --from=dev /work/versions.txt /etc/versions.txt
 
 CMD /usr/bin/WSLGd

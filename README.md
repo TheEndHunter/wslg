@@ -65,6 +65,8 @@ Congrats you are done and ready to use GUI apps!
 
 ## Install and run GUI apps
 
+For Android apps, see [Running Waydroid on WSLg](samples/waydroid/README.md). The optional launcher connects Waydroid to the Wayland and PulseAudio sockets in your WSL distribution.
+
 If you want to get started with some GUI apps, you can run the following commands from your Linux terminal to download and install some popular applications. If you are using a different distribution than Ubuntu, it may be using a different package manager. 
 
 ```powershell
