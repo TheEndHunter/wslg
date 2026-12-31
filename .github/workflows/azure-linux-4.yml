@@ -14,6 +14,10 @@ permissions:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        major: ['4', '3']
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -31,7 +35,22 @@ jobs:
           git clone --depth 1 -b mesa-23.1.0 https://gitlab.freedesktop.org/mesa/mesa.git vendor/mesa
       - name: Build and export the x64 system distro
         env:
-          AZURE_LINUX_MAJOR: '4'
+          AZURE_LINUX_MAJOR: ${{ matrix.major }}
         run: |
           ./build-and-export.sh
-          test -s system_x64_azl4.vhd
+          if [ "$AZURE_LINUX_MAJOR" = 4 ]; then
+            test -s system_x64_azl4.vhd
+            sha256sum system_x64_azl4.vhd | tee system_x64_azl4.vhd.sha256
+          else
+            test -s system_x64.vhd
+          fi
+      - name: Retain the Azure Linux 4 test image for one week
+        if: matrix.major == '4'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: wslg-azure-linux-4-x64
+          path: |
+            system_x64_azl4.vhd
+            system_x64_azl4.vhd.sha256
+          if-no-files-found: error
+          retention-days: 7
