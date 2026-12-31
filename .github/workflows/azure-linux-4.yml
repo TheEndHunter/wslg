@@ -17,14 +17,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Fetch the vendor sources used by local builds
         run: |
           git clone --depth 1 -b working https://github.com/microsoft/FreeRDP-mirror vendor/FreeRDP
           git clone --depth 1 -b working https://github.com/microsoft/weston-mirror vendor/weston
-          git clone --depth 1 -b working https://github.com/microsoft/PulseAudio-mirror vendor/pulseaudio
+          # PulseAudio derives its Meson version from the nearest release tag.
+          git clone --single-branch -b working https://github.com/microsoft/PulseAudio-mirror vendor/pulseaudio
           git clone --depth 1 -b v1.608.0 https://github.com/microsoft/DirectX-Headers.git vendor/DirectX-Headers-1.0
           git clone --depth 1 -b mesa-23.1.0 https://gitlab.freedesktop.org/mesa/mesa.git vendor/mesa
       - name: Build and export the x64 system distro
