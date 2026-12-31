@@ -1,10 +1,11 @@
-# Base image for both the builder and the runtime stages. Override at build
-# time with --build-arg MARINER_IMAGE=... to track a different Azure Linux
-# base (e.g. test a new image revision before promoting it).
+# BuildKit selects matching compiler and runtime stages. Keep the original
+# MARINER_IMAGE override for existing Azure Linux 3 builds.
+ARG AZURE_LINUX_MAJOR=3
+ARG AZURE_LINUX_4_IMAGE=mcr.microsoft.com/azurelinux/core:4
 ARG MARINER_IMAGE=mcr.microsoft.com/azurelinux/base/core:3.0
 
 # Create a builder image with the compilers, etc. needed
-FROM ${MARINER_IMAGE} AS build-env
+FROM ${MARINER_IMAGE} AS build-env-3
 
 # Install all the required packages for building. This list is probably
 # longer than necessary.
@@ -125,8 +126,34 @@ RUN echo "== Install UI dependencies ==" && \
             xorg-x11-server-Xwayland-devel \
             xorg-x11-util-macros
 
+# Azure Linux 4 splits development files and uses DNF5. Keep builddeps out
+# of the final image. All WSLg components are built against the selected OS.
+FROM ${AZURE_LINUX_4_IMAGE} AS build-env-4
+COPY config/azurelinux4-builddeps.repo /etc/yum.repos.d/
+RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
+    dnf5 -y --setopt=install_weak_deps=False install \
+        alsa-lib-devel binutils bison ca-certificates cairo-devel clang cmake \
+        dbus-devel dbus-glib-devel diffutils elfutils-devel expat-devel \
+        findutils flex fontconfig-devel freetype-devel gawk gcc gcc-c++ \
+        gettext git glib2-devel gzip libatomic_ops-devel libcap-devel \
+        libdrm-devel libepoxy-devel libevdev-devel libffi-devel libglvnd-devel \
+        libgudev-devel libicu-devel libinput-devel libjpeg-turbo-devel \
+        libpciaccess-devel libpng-devel librsvg2-devel libsndfile-devel \
+        libtool-ltdl-devel libusb1-devel libwebp-devel libxkbcommon-devel \
+        libxml2-devel libxcb-devel libICE-devel libSM-devel libX11-devel \
+        libXcursor-devel libXdamage-devel libXext-devel libXfixes-devel \
+        libXi-devel libXrandr-devel libXrender-devel libxshmfence-devel \
+        libXtst-devel libXxf86vm-devel make meson nasm ninja-build \
+        openssl-devel pam-devel pango-devel patch perl-XML-Parser \
+        pixman-devel pkgconf-pkg-config python3-devel python3-mako \
+        python3-packaging python3-pyyaml python3-setuptools sed sqlite-devel \
+        systemd-devel tar wayland-devel wayland-protocols-devel which \
+        xkeyboard-config xorg-x11-proto-devel xorg-x11-server-Xwayland-devel \
+        zlib-ng-compat-devel && \
+    dnf5 clean all
+
 # Create an image with builds of FreeRDP and Weston
-FROM build-env AS dev
+FROM build-env-${AZURE_LINUX_MAJOR} AS dev
 
 ARG WSLG_VERSION="<current>"
 ARG WSLG_COMMIT="<unknown>"
@@ -214,6 +241,7 @@ RUN echo "== System distro build types ==" && \
 
 ENV DESTDIR=/work/build
 ENV PREFIX=/usr
+# Match the /usr/lib layout used by FreeRDP, the Meson installs and debuginfo lists.
 ENV PKG_CONFIG_PATH=${DESTDIR}${PREFIX}/lib/pkgconfig:${DESTDIR}${PREFIX}/lib/${WSLG_ARCH}-linux-gnu/pkgconfig:${DESTDIR}${PREFIX}/share/pkgconfig
 ENV C_INCLUDE_PATH=${DESTDIR}${PREFIX}/include/freerdp${FREERDP_VERSION}:${DESTDIR}${PREFIX}/include/winpr${FREERDP_VERSION}:${DESTDIR}${PREFIX}/include/wsl/stubs:${DESTDIR}${PREFIX}/include
 ENV CPLUS_INCLUDE_PATH=${C_INCLUDE_PATH}
@@ -229,7 +257,7 @@ RUN chmod +x /work/debuginfo/*.sh
 # Build DirectX-Headers
 COPY vendor/DirectX-Headers-1.0 /work/vendor/DirectX-Headers-1.0
 WORKDIR /work/vendor/DirectX-Headers-1.0
-RUN /usr/bin/meson --prefix=${PREFIX} build \
+RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE_NODEBUGSTRIP} \
         -Dbuild-test=false && \
     ninja -C build -j8 install
@@ -237,7 +265,7 @@ RUN /usr/bin/meson --prefix=${PREFIX} build \
 # Build mesa with the minimal options we need.
 COPY vendor/mesa /work/vendor/mesa
 WORKDIR /work/vendor/mesa
-RUN /usr/bin/meson --prefix=${PREFIX} build \
+RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE_NODEBUGSTRIP} \
         -Dgallium-drivers=swrast,d3d12 \
         -Dvulkan-drivers= \
@@ -247,7 +275,7 @@ RUN /usr/bin/meson --prefix=${PREFIX} build \
 # Build PulseAudio
 COPY vendor/pulseaudio /work/vendor/pulseaudio
 WORKDIR /work/vendor/pulseaudio
-RUN /usr/bin/meson --prefix=${PREFIX} build \
+RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE_NODEBUGSTRIP} \
         -Ddatabase=simple \
         -Ddoxygen=false \
@@ -285,7 +313,7 @@ RUN /work/debuginfo/strip_debuginfo.sh "FreeRDP" "/work/debuginfo/FreeRDP${FREER
 # Build rdpapplist RDP virtual channel plugin
 COPY rdpapplist /work/rdpapplist
 WORKDIR /work/rdpapplist
-RUN /usr/bin/meson --prefix=${PREFIX} build \
+RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE} && \
     ninja -C build -j8 install
 
@@ -294,7 +322,7 @@ RUN /work/debuginfo/strip_debuginfo.sh "rdpapplist" "/work/debuginfo/rdpapplist.
 # Build Weston
 COPY vendor/weston /work/vendor/weston
 WORKDIR /work/vendor/weston
-RUN /usr/bin/meson --prefix=${PREFIX} build \
+RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE} \
         -Dbackend-default=rdp \
         -Dbackend-drm=false \
@@ -329,7 +357,7 @@ ENV CXX=/usr/bin/clang++
 
 COPY WSLGd /work/WSLGd
 WORKDIR /work/WSLGd
-RUN /usr/bin/meson --prefix=${PREFIX} build \
+RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE} && \
     ninja -C build -j8 install
 
@@ -349,7 +377,7 @@ RUN if [ -z "$SYSTEMDISTRO_DEBUG_BUILD" ] ; then \
 
 ## Create the distro image with just what's needed at runtime
 
-FROM ${MARINER_IMAGE} AS runtime
+FROM ${MARINER_IMAGE} AS runtime-base-3
 
 RUN echo "== Install Core/UI Runtime Dependencies ==" && \
     tdnf    install -y \
@@ -451,6 +479,37 @@ RUN if [ -z "$SYSTEMDISTRO_DEBUG_BUILD" ] ; then \
 # Clear the tdnf cache to make the image smaller
 RUN tdnf clean all
 
+# Install only runtime packages on Azure Linux 4. Do not force-remove RPMs
+# from the dependency graph or copy libraries from the Azure Linux 3 image.
+FROM ${AZURE_LINUX_4_IMAGE} AS runtime-base-4
+ARG SYSTEMDISTRO_DEBUG_BUILD
+RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
+    dnf5 -y --setopt=install_weak_deps=False install \
+        adwaita-cursor-theme alsa-lib bash busybox ca-certificates cairo chrony \
+        containerd containernetworking-plugins dbus-daemon dbus-glib dbus-tools \
+        dbus-x11 dejavu-sans-fonts dhcpcd docker-buildx docker-cli e2fsprogs \
+        expat findutils fontconfig glibc-common grep gzip iproute iptables kmod \
+        libatomic libcap libdrm libepoxy libevdev libgudev libicu libinput \
+        libjpeg-turbo libpciaccess libpng librsvg2 libsndfile libstdc++ \
+        libtool-ltdl libusb1 libwayland-client libwayland-cursor libwayland-egl \
+        libwayland-server libwebp libxcb libxkbcommon libxml2 libICE libSM \
+        libX11 libXcursor libXdamage libXext libXfixes libXi libXrandr \
+        libXrender libxshmfence libXtst libXxf86vm moby-engine nftables \
+        openssl-libs pam pango pixman procps-ng rpm runc sed shadow-utils \
+        sqlite-libs systemd-libs tar tzdata util-linux xkbcomp xkeyboard-config \
+        xorg-x11-server-Xwayland xset && \
+    if [ -n "$SYSTEMDISTRO_DEBUG_BUILD" ]; then \
+        dnf5 -y install gdb gdb-gdbserver nano vim-enhanced; \
+    fi && \
+    dnf5 clean all && \
+    busybox --install -s && \
+    ln -s Adwaita /usr/share/icons/whiteglass && \
+    mkdir -p /etc/ld.so.conf.d && \
+    printf '%s\n' /usr/lib /usr/lib/pulseaudio > /etc/ld.so.conf.d/wslg.conf
+
+FROM runtime-base-${AZURE_LINUX_MAJOR} AS runtime
+ARG AZURE_LINUX_MAJOR
+
 # Create wslg user.
 RUN useradd -u 1000 --create-home wslg && \
     mkdir /home/wslg/.config && \
@@ -494,5 +553,24 @@ COPY --from=dev /work/vendor/mesa/docs /usr/share/doc/mesa/
 COPY samples/waydroid/wslg_waydroid.py samples/waydroid/README.md /usr/share/doc/wslg/waydroid/
 
 COPY --from=dev /work/versions.txt /etc/versions.txt
+
+# Resolve the staged libraries and check the image before exporting a VHD.
+RUN if [ "$AZURE_LINUX_MAJOR" = 4 ]; then \
+        set -e; \
+        ldconfig; \
+        for binary in /usr/bin/WSLGd /usr/lib/libweston-*/rdp-backend.so \
+            /usr/lib/libweston-*/xwayland.so /usr/lib/libweston-*/gl-renderer.so \
+            /usr/lib/weston/rdprail-shell.so /usr/lib/weston/wslgd-notify.so \
+            /usr/lib/rdpapplist/librdpapplist-server.so \
+            /usr/lib/pulseaudio/modules/module-rdp-sink.so \
+            /usr/lib/pulseaudio/modules/module-rdp-source.so; do \
+            deps=$(ldd "$binary"); \
+            if echo "$deps" | grep -q 'not found'; then \
+                echo "$binary: $deps" >&2; exit 1; \
+            fi; \
+        done; \
+        /usr/bin/weston --version && /usr/bin/pulseaudio --version && \
+        /usr/bin/Xwayland -version; \
+    fi
 
 CMD /usr/bin/WSLGd

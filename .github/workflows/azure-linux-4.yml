@@ -1,0 +1,35 @@
+name: Build WSLg on Azure Linux 4
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/azure-linux-4.yml
+      - Dockerfile
+      - config/azurelinux4-builddeps.repo
+      - build-and-export.sh
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch the vendor sources used by local builds
+        run: |
+          git clone --depth 1 -b working https://github.com/microsoft/FreeRDP-mirror vendor/FreeRDP
+          git clone --depth 1 -b working https://github.com/microsoft/weston-mirror vendor/weston
+          git clone --depth 1 -b working https://github.com/microsoft/PulseAudio-mirror vendor/pulseaudio
+          git clone --depth 1 -b v1.608.0 https://github.com/microsoft/DirectX-Headers.git vendor/DirectX-Headers-1.0
+          git clone --depth 1 -b mesa-23.1.0 https://gitlab.freedesktop.org/mesa/mesa.git vendor/mesa
+      - name: Build and export the x64 system distro
+        env:
+          AZURE_LINUX_MAJOR: '4'
+        run: |
+          ./build-and-export.sh
+          test -s system_x64_azl4.vhd

@@ -1,0 +1,8 @@
+# Only the build stage needs the Wayland protocol XML and pkg-config file.
+[wslg-builddeps]
+name=Azure Linux 4 - Wayland build dependency
+baseurl=https://packages.microsoft.com/azurelinux/4/prod/builddeps/$basearch
+includepkgs=wayland-protocols-devel
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-azurelinux-$releasever-$basearch
+enabled=1
