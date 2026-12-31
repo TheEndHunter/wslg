@@ -508,7 +508,7 @@ RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
         libX11 libXcursor libXdamage libXext libXfixes libXi libXrandr \
         libXrender libxshmfence libXtst libXxf86vm moby-engine nftables \
         openssl-libs pam pango pixman procps-ng rpm runc sed shadow-utils \
-        sqlite-libs systemd-libs tar tzdata util-linux xkbcomp xkeyboard-config \
+        sqlite-libs systemd-libs tar tzdata util-linux virglrenderer-test-server xkbcomp xkeyboard-config \
         xorg-x11-server-Xwayland xset && \
     if [ -n "$SYSTEMDISTRO_DEBUG_BUILD" ]; then \
         dnf5 -y install gdb gdb-gdbserver nano vim-enhanced; \
@@ -516,6 +516,13 @@ RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
     dnf5 clean all && \
     "$(command -v busybox)" --install -s && \
     ln -s Adwaita /usr/share/icons/whiteglass
+
+# Vtest is an opt-in diagnostic service on Azure Linux 4 only.
+COPY --chmod=0755 config/wslg-virgl /usr/libexec/wslg-virgl
+RUN /usr/bin/sh -n /usr/libexec/wslg-virgl && \
+    test -x /usr/bin/virgl_test_server && \
+    grep -aq 'socket-path' /usr/bin/virgl_test_server && \
+    grep -aq 'use-egl-surfaceless' /usr/bin/virgl_test_server
 
 FROM runtime-base-${AZURE_LINUX_MAJOR} AS runtime
 
@@ -568,7 +575,11 @@ RUN set -e; \
     mkdir -p /etc/ld.so.conf.d; \
     printf '%s\n' /usr/lib /usr/lib/pulseaudio > /etc/ld.so.conf.d/wslg.conf; \
     ldconfig; \
-    for binary in /usr/lib/libEGL_mesa.so.0 /usr/lib/dri/d3d12_dri.so \
+    if [ -x /usr/libexec/wslg-virgl ]; then \
+        rpm -q virglrenderer-test-server >> /etc/versions.txt; \
+        set -- /usr/bin/virgl_test_server; \
+    fi; \
+    for binary in "$@" /usr/lib/libEGL_mesa.so.0 /usr/lib/dri/d3d12_dri.so \
         /usr/bin/WSLGd /usr/lib/libweston-*/rdp-backend.so \
         /usr/lib/libweston-*/xwayland.so /usr/lib/libweston-*/gl-renderer.so \
         /usr/lib/weston/rdprail-shell.so /usr/lib/weston/wslgd-notify.so \

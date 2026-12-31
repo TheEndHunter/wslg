@@ -547,6 +547,12 @@ try {
         std::move(pulseaudioLaunchArgs)
     });
 
+    // Launch as the wslg user. Keep the experimental server off by default.
+    constexpr auto virgl = "/usr/libexec/wslg-virgl";
+    if (GetEnvBool("WSLG_VIRGL", false) && access(virgl, X_OK) == 0 && access("/dev/dxg", F_OK) == 0) {
+        monitor.LaunchProcess(std::vector<std::string>{virgl});
+    }
+
     return monitor.Run();
 }
 CATCH_RETURN_ERRNO();

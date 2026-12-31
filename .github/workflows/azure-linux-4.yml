@@ -8,6 +8,9 @@ on:
       - Dockerfile
       - cgmanifest.json
       - config/azurelinux4-builddeps.repo
+      - config/wslg-virgl
+      - WSLGd/main.cpp
+      - samples/waydroid/**
       - build-and-export.sh
 
 permissions:
@@ -26,6 +29,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Test Waydroid launcher and VirGL diagnostics
+        if: matrix.major == '4'
+        run: python3 -B -m unittest discover -s samples/waydroid
       - name: Fetch the vendor sources used by local builds
         run: |
           git clone --depth 1 -b working https://github.com/microsoft/FreeRDP-mirror vendor/FreeRDP

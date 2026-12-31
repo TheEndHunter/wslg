@@ -1,0 +1,25 @@
+#!/usr/bin/sh
+# Licensed under the MIT license.
+# WSLGd drops privileges before starting this optional test server.
+set -eu
+umask 077
+uid=$(id -u)
+[ "$uid" = 1000 ] || exit 1
+cd /mnt/wslg
+if [ ! -d virgl ]; then
+    mkdir -m 700 virgl
+fi
+[ ! -L virgl ] && [ "$(stat -c '%u:%a' virgl)" = "$uid:700" ] || {
+    echo 'WSLg refused an unsafe VirGL socket directory' >&2
+    exit 1
+}
+cd virgl
+# Scope the GPU choice and the staged Mesa search path to this child.
+unset LIBGL_ALWAYS_SOFTWARE
+export LD_LIBRARY_PATH="/usr/lib:/usr/lib/wsl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LIBGL_DRIVERS_PATH=/usr/lib/dri
+export GALLIUM_DRIVER=d3d12
+if [ -n "${WSLG_VIRGL_ADAPTER:-}" ]; then
+    export MESA_D3D12_DEFAULT_ADAPTER_NAME="$WSLG_VIRGL_ADAPTER"
+fi
+exec /usr/bin/virgl_test_server --use-egl-surfaceless --socket-path=./vtest
