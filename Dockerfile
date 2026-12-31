@@ -502,7 +502,7 @@ RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
         dnf5 -y install gdb gdb-gdbserver nano vim-enhanced; \
     fi && \
     dnf5 clean all && \
-    busybox --install -s && \
+    "$(command -v busybox)" --install -s && \
     ln -s Adwaita /usr/share/icons/whiteglass && \
     mkdir -p /etc/ld.so.conf.d && \
     printf '%s\n' /usr/lib /usr/lib/pulseaudio > /etc/ld.so.conf.d/wslg.conf
