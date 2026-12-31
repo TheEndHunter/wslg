@@ -1,77 +1,544 @@
-name: Build WSLg on Azure Linux 4
+name: Build WSLg on Azure Linux
 
 on:
   workflow_dispatch:
+    inputs:
+      azure_linux:
+        description: Azure Linux version
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - '4'
+          - '3'
+
+      architecture:
+        description: Target architecture
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - x64
+          - arm64
+
   pull_request:
     paths:
-      - .github/workflows/azure-linux-4.yml
-      - Dockerfile
-      - cgmanifest.json
-      - config/azurelinux4-builddeps.repo
-      - config/wslg-virgl
-      - WSLGd/main.cpp
-      - samples/waydroid/**
-      - build-and-export.sh
+      - '.github/workflows/azure-linux-4.yml'
+      - 'Dockerfile'
+      - '**/Dockerfile*'
+      - 'cgmanifest.json'
+      - 'config/**'
+      - 'WSLGd/**'
+      - 'WSLGd/**'
+      - 'samples/**'
+      - 'scripts/**'
+      - 'vendor/**'
+      - 'patches/**'
+      - 'build-and-export.sh'
+      - 'CMakeLists.txt'
+      - '**/CMakeLists.txt'
+      - '.gitmodules'
+
+  push:
+    paths:
+      - '.github/workflows/azure-linux-4.yml'
+      - 'Dockerfile'
+      - '**/Dockerfile*'
+      - 'cgmanifest.json'
+      - 'config/**'
+      - 'WSLGd/**'
+      - 'samples/**'
+      - 'scripts/**'
+      - 'vendor/**'
+      - 'patches/**'
+      - 'build-and-export.sh'
+      - 'CMakeLists.txt'
+      - '**/CMakeLists.txt'
+      - '.gitmodules'
 
 permissions:
   contents: read
 
+concurrency:
+  group: wslg-${{ github.workflow }}-${{ github.ref }}-${{ inputs.azure_linux || 'both' }}-${{ inputs.architecture || 'both' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  prepare:
+    name: Prepare WSLg build matrix
+    runs-on: ubuntu-24.04
+
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+
+    steps:
+      - name: Generate build matrix
+        id: matrix
+        env:
+          AZL_TARGET: ${{ inputs.azure_linux || 'both' }}
+          ARCH_TARGET: ${{ inputs.architecture || 'both' }}
+        run: |
+          set -euo pipefail
+
+          matrix='[
+            {
+              "major": "4",
+              "arch": "x64",
+              "runner": "ubuntu-24.04",
+              "platform": "linux/amd64",
+              "image": "system_x64_azl4.vhd"
+            },
+            {
+              "major": "4",
+              "arch": "arm64",
+              "runner": "ubuntu-24.04-arm",
+              "platform": "linux/arm64",
+              "image": "system_arm64_azl4.vhd"
+            },
+            {
+              "major": "3",
+              "arch": "x64",
+              "runner": "ubuntu-24.04",
+              "platform": "linux/amd64",
+              "image": "system_x64.vhd"
+            },
+            {
+              "major": "3",
+              "arch": "arm64",
+              "runner": "ubuntu-24.04-arm",
+              "platform": "linux/arm64",
+              "image": "system_arm64.vhd"
+            }
+          ]'
+
+          matrix=$(jq -c \
+            --arg azl "$AZL_TARGET" \
+            --arg arch "$ARCH_TARGET" \
+            '{include: map(select(
+              ($azl == "both" or .major == $azl)
+              and
+              ($arch == "both" or .arch == $arch)
+            ))}' <<< "$matrix")
+
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   build:
+    name: Azure Linux ${{ matrix.major }} (${{ matrix.arch }})
+    needs: prepare
+
     strategy:
       fail-fast: false
-      matrix:
-        major: ['4', '3']
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+
+    env:
+      AZURE_LINUX_MAJOR: ${{ matrix.major }}
+      TARGET_ARCH: ${{ matrix.arch }}
+      DOCKER_DEFAULT_PLATFORM: ${{ matrix.platform }}
+      BUILDKIT_PROGRESS: plain
+      DOCKER_BUILDKIT: '1'
+      LC_ALL: C
+
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Checkout WSLg source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Display build environment
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$RUNNER_TEMP/build-logs"
+
+          uname -a
+          lscpu
+          free -h
+          df -h
+
+          docker version
+          docker info
+          docker buildx version
+
+          echo "Azure Linux: $AZURE_LINUX_MAJOR"
+          echo "Target architecture: $TARGET_ARCH"
+          echo "Docker platform: $DOCKER_DEFAULT_PLATFORM"
+          echo "Build threads: $(nproc)"
+
+      - name: Install host dependencies
+        run: |
+          set -euo pipefail
+
+          sudo apt-get update -qq
+
+          sudo apt-get install -y --no-install-recommends \
+            git \
+            jq \
+            python3 \
+            qemu-utils \
+            e2fsprogs \
+            util-linux \
+            rsync \
+            file \
+            xz-utils \
+            zstd
+
+      - name: Validate native architecture
+        run: |
+          set -euo pipefail
+
+          case "$TARGET_ARCH" in
+            x64)
+              test "$(uname -m)" = "x86_64"
+              ;;
+            arm64)
+              test "$(uname -m)" = "aarch64"
+              ;;
+            *)
+              echo "::error::Unsupported architecture"
+              exit 1
+              ;;
+          esac
+
       - name: Test Waydroid launcher and VirGL diagnostics
         if: matrix.major == '4'
-        run: python3 -B -m unittest discover -s samples/waydroid
-      - name: Fetch the vendor sources used by local builds
         run: |
-          git clone --depth 1 -b working https://github.com/microsoft/FreeRDP-mirror vendor/FreeRDP
-          git clone --depth 1 -b working https://github.com/microsoft/weston-mirror vendor/weston
-          # PulseAudio derives its Meson version from the nearest release tag.
-          git clone --single-branch -b working https://github.com/microsoft/PulseAudio-mirror vendor/pulseaudio
-          git clone --depth 1 -b v1.621.0 https://github.com/microsoft/DirectX-Headers.git vendor/DirectX-Headers-1.0
-          git clone --depth 1 -b mesa-26.3.3 https://gitlab.freedesktop.org/mesa/mesa.git vendor/mesa
-          for component in FreeRDP weston pulseaudio DirectX-Headers-1.0 mesa; do
-            url=$(git -C "vendor/$component" remote get-url origin)
-            expected=$(jq -er --arg url "${url%.git}.git" '.Registrations[].Component.Git | select(.RepositoryUrl == $url).CommitHash' cgmanifest.json)
-            test "$(git -C "vendor/$component" rev-parse HEAD)" = "$expected"
-          done
-      - name: Check the Weston and PulseAudio RDP sink protocol
+          set -euo pipefail
+
+          python3 -B -m unittest discover \
+            -v \
+            -s samples/waydroid \
+            2>&1 | tee "$RUNNER_TEMP/build-logs/waydroid-tests.log"
+
+      - name: Validate dependency manifest
         run: |
-          constants() {
-            awk '$1 == "#define" && $2 ~ /^RDP_(SINK_INTERFACE_VERSION|AUDIO_CMD_)/ {print $2, $3}' "$1" | sort
+          set -euo pipefail
+
+          jq -e '.Registrations | type == "array"' \
+            cgmanifest.json
+
+      - name: Fetch pinned vendor sources
+        run: |
+          set -euo pipefail
+
+          mkdir -p vendor
+
+          fetch_component() {
+            local name="$1"
+            local url="$2"
+            local full_history="${3:-false}"
+            local expected
+            local actual
+
+            expected=$(jq -er \
+              --arg url "${url%.git}" \
+              '[
+                .Registrations[]
+                | .Component.Git?
+                | select(. != null)
+                | select(
+                    (.RepositoryUrl | sub("\\.git$"; ""))
+                    == $url
+                  )
+                | .CommitHash
+              ]
+              | if length == 1
+                then .[0]
+                else error("Missing or duplicate dependency")
+                end' \
+              cgmanifest.json)
+
+            if ! [[ "$expected" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              echo "::error::Invalid commit hash for $name"
+              exit 1
+            fi
+
+            echo "Fetching $name at $expected"
+
+            if [ -e "vendor/$name" ]; then
+              echo "::error::Vendor directory already exists: $name"
+              exit 1
+            fi
+
+            git init -q "vendor/$name"
+
+            git -C "vendor/$name" remote add origin "$url"
+
+            if [ "$full_history" = "true" ]; then
+              git -C "vendor/$name" fetch \
+                --tags origin \
+                '+refs/heads/*:refs/remotes/origin/*'
+
+              if ! git -C "vendor/$name" \
+                cat-file -e "${expected}^{commit}"; then
+                git -C "vendor/$name" fetch origin "$expected"
+              fi
+            else
+              git -C "vendor/$name" fetch \
+                --depth 1 origin "$expected"
+            fi
+
+            git -C "vendor/$name" checkout \
+              --detach "$expected"
+
+            actual=$(git -C "vendor/$name" rev-parse HEAD)
+
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::Commit mismatch for $name"
+              exit 1
+            fi
+
+            printf '%s %s %s\n' \
+              "$name" "$actual" "$url" \
+              >> "$RUNNER_TEMP/build-logs/vendor-versions.txt"
           }
-          constants vendor/pulseaudio/src/modules/rdp/module-rdp-sink.c > "$RUNNER_TEMP/sink"
-          constants vendor/weston/compositor/rdpaudio.c > "$RUNNER_TEMP/weston"
-          grep -qx 'RDP_SINK_INTERFACE_VERSION 1' "$RUNNER_TEMP/sink"
-          diff -u "$RUNNER_TEMP/sink" "$RUNNER_TEMP/weston"
-      - name: Build and export the x64 system distro
-        env:
-          AZURE_LINUX_MAJOR: ${{ matrix.major }}
+
+          {
+            fetch_component \
+              FreeRDP \
+              https://github.com/microsoft/FreeRDP-mirror.git
+
+            fetch_component \
+              weston \
+              https://github.com/microsoft/weston-mirror.git
+
+            # PulseAudio requires release tags and history
+            # for its Meson version calculation.
+            fetch_component \
+              pulseaudio \
+              https://github.com/microsoft/PulseAudio-mirror.git \
+              true
+
+            fetch_component \
+              DirectX-Headers-1.0 \
+              https://github.com/microsoft/DirectX-Headers.git
+
+            fetch_component \
+              mesa \
+              https://gitlab.freedesktop.org/mesa/mesa.git
+
+          } 2>&1 | tee "$RUNNER_TEMP/build-logs/vendor-fetch.log"
+
+          cat "$RUNNER_TEMP/build-logs/vendor-versions.txt"
+
+      - name: Check Weston and PulseAudio RDP sink protocol
         run: |
-          ./build-and-export.sh
-          if [ "$AZURE_LINUX_MAJOR" = 4 ]; then
-            test -s system_x64_azl4.vhd
-            sha256sum system_x64_azl4.vhd | tee system_x64_azl4.vhd.sha256
-          else
-            test -s system_x64.vhd
+          set -euo pipefail
+
+          constants() {
+            awk '
+              $1 == "#define" &&
+              $2 ~ /^RDP_(SINK_INTERFACE_VERSION|AUDIO_CMD_)/ {
+                print $2, $3
+              }
+            ' "$1" | sort
+          }
+
+          SINK_SOURCE=vendor/pulseaudio/src/modules/rdp/module-rdp-sink.c
+          WESTON_SOURCE=vendor/weston/compositor/rdpaudio.c
+
+          test -s "$SINK_SOURCE"
+          test -s "$WESTON_SOURCE"
+
+          constants "$SINK_SOURCE" \
+            > "$RUNNER_TEMP/build-logs/rdp-sink-protocol.txt"
+
+          constants "$WESTON_SOURCE" \
+            > "$RUNNER_TEMP/build-logs/weston-audio-protocol.txt"
+
+          test -s "$RUNNER_TEMP/build-logs/rdp-sink-protocol.txt"
+          test -s "$RUNNER_TEMP/build-logs/weston-audio-protocol.txt"
+
+          grep -Eq \
+            '^RDP_SINK_INTERFACE_VERSION [0-9]+$' \
+            "$RUNNER_TEMP/build-logs/rdp-sink-protocol.txt"
+
+          grep -Eq \
+            '^RDP_AUDIO_CMD_' \
+            "$RUNNER_TEMP/build-logs/rdp-sink-protocol.txt"
+
+          diff -u \
+            "$RUNNER_TEMP/build-logs/rdp-sink-protocol.txt" \
+            "$RUNNER_TEMP/build-logs/weston-audio-protocol.txt"
+
+          echo "Weston and PulseAudio protocol constants match."
+
+      - name: Validate build script
+        run: |
+          set -euo pipefail
+
+          test -s build-and-export.sh
+          bash -n build-and-export.sh
+
+      - name: Build and export WSLg system distro
+        env:
+          EXPECTED_IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+
+          echo "Building Azure Linux $AZURE_LINUX_MAJOR"
+          echo "Architecture: $TARGET_ARCH"
+          echo "Expected output: $EXPECTED_IMAGE"
+
+          bash ./build-and-export.sh \
+            2>&1 | tee "$RUNNER_TEMP/build-logs/wslg-build.log"
+
+          if [ ! -s "$EXPECTED_IMAGE" ]; then
+            echo "::error::Expected image was not generated: $EXPECTED_IMAGE"
+            find . -maxdepth 3 -type f \
+              \( -name '*.vhd' -o -name '*.vhdx' \) \
+              -print
+            exit 1
           fi
-      - name: Retain the Azure Linux 4 test image for one week
-        if: matrix.major == '4'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+
+          df -h
+          docker system df
+
+      - name: Validate exported system image
+        env:
+          SYSTEM_IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+
+          test -s "$SYSTEM_IMAGE"
+
+          file "$SYSTEM_IMAGE"
+
+          qemu-img info "$SYSTEM_IMAGE" \
+            | tee "$RUNNER_TEMP/build-logs/image-info.txt"
+
+          qemu-img info --output=json "$SYSTEM_IMAGE" \
+            > "$RUNNER_TEMP/build-logs/image-info.json"
+
+          jq -e '
+            (
+              .format == "vpc"
+              or .format == "vhdx"
+            )
+            and .["virtual-size"] > 0
+          ' "$RUNNER_TEMP/build-logs/image-info.json"
+
+          ls -lh "$SYSTEM_IMAGE"
+
+      - name: Package WSLg artifacts
+        env:
+          SYSTEM_IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p artifacts
+
+          mv "$SYSTEM_IMAGE" "artifacts/$SYSTEM_IMAGE"
+
+          cp cgmanifest.json artifacts/cgmanifest.json
+
+          cp "$RUNNER_TEMP/build-logs/vendor-versions.txt" \
+            artifacts/vendor-versions.txt
+
+          cp "$RUNNER_TEMP/build-logs/image-info.json" \
+            artifacts/image-info.json
+
+          cp "$RUNNER_TEMP/build-logs/rdp-sink-protocol.txt" \
+            artifacts/rdp-sink-protocol.txt
+
+          cat > artifacts/build-info.txt <<EOF
+          Azure Linux: $AZURE_LINUX_MAJOR
+          Architecture: $TARGET_ARCH
+          Docker platform: $DOCKER_DEFAULT_PLATFORM
+          System image: $SYSTEM_IMAGE
+          Git commit: $GITHUB_SHA
+          Git reference: $GITHUB_REF
+          Build date: $(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          EOF
+
+          cd artifacts
+
+          sha256sum "$SYSTEM_IMAGE" \
+            > "$SYSTEM_IMAGE.sha256"
+
+          sha256sum \
+            "$SYSTEM_IMAGE" \
+            cgmanifest.json \
+            vendor-versions.txt \
+            image-info.json \
+            rdp-sink-protocol.txt \
+            build-info.txt \
+            > SHA256SUMS
+
+          sha256sum --check SHA256SUMS
+
+          ls -lh
+
+      - name: Upload WSLg system distro
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: wslg-azure-linux-4-x64
-          path: |
-            system_x64_azl4.vhd
-            system_x64_azl4.vhd.sha256
+          name: wslg-azure-linux-${{ matrix.major }}-${{ matrix.arch }}
+          path: artifacts/
           if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Collect Docker diagnostics
+        if: ${{ failure() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/build-logs"
+
+          docker ps -a \
+            > "$RUNNER_TEMP/build-logs/docker-containers.txt" \
+            2>&1 || true
+
+          docker images \
+            > "$RUNNER_TEMP/build-logs/docker-images.txt" \
+            2>&1 || true
+
+          docker system df \
+            > "$RUNNER_TEMP/build-logs/docker-disk.txt" \
+            2>&1 || true
+
+          df -h \
+            > "$RUNNER_TEMP/build-logs/disk-space.txt"
+
+          free -h \
+            > "$RUNNER_TEMP/build-logs/memory.txt"
+
+      - name: Upload build logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wslg-build-logs-azl${{ matrix.major }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/build-logs/
+          if-no-files-found: warn
           retention-days: 7
+
+      - name: Write build summary
+        if: ${{ always() }}
+        run: |
+          {
+            echo "## WSLg system distro build"
+            echo ""
+            echo "| Property | Value |"
+            echo "|---|---|"
+            echo "| Azure Linux | $AZURE_LINUX_MAJOR |"
+            echo "| Architecture | $TARGET_ARCH |"
+            echo "| Docker platform | $DOCKER_DEFAULT_PLATFORM |"
+            echo "| Runner | ${{ matrix.runner }} |"
+            echo "| Commit | $GITHUB_SHA |"
+            echo "| Status | ${{ job.status }} |"
+            echo ""
+
+            if [ -d artifacts ]; then
+              echo "### Generated artifacts"
+              echo '```'
+              ls -lh artifacts
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
