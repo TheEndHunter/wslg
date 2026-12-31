@@ -1,8 +1,18 @@
 name: Build WSLg on Azure Linux
 
 on:
+  schedule:
+    - cron: '47 4 * * 0'
   workflow_dispatch:
     inputs:
+      clean_build:
+        description: Rebuild without restoring cached build outputs or packages
+        type: boolean
+        default: false
+      refresh_dependencies:
+        description: Refresh package downloads and base layers while retaining source pins
+        type: boolean
+        default: false
       azure_linux:
         description: Azure Linux version
         required: true
@@ -27,10 +37,14 @@ on:
     paths:
       - '.github/workflows/azure-linux-4.yml'
       - 'Dockerfile'
+      - '.dockerignore'
+      - 'devops/**'
+      - 'debuginfo/**'
+      - 'rdpapplist/**'
+      - 'resources/**'
       - '**/Dockerfile*'
       - 'cgmanifest.json'
       - 'config/**'
-      - 'WSLGd/**'
       - 'WSLGd/**'
       - 'samples/**'
       - 'scripts/**'
@@ -40,11 +54,18 @@ on:
       - 'CMakeLists.txt'
       - '**/CMakeLists.txt'
       - '.gitmodules'
+      - '!**/*.md'
 
   push:
+    branches: [main]
     paths:
       - '.github/workflows/azure-linux-4.yml'
       - 'Dockerfile'
+      - '.dockerignore'
+      - 'devops/**'
+      - 'debuginfo/**'
+      - 'rdpapplist/**'
+      - 'resources/**'
       - '**/Dockerfile*'
       - 'cgmanifest.json'
       - 'config/**'
@@ -57,12 +78,13 @@ on:
       - 'CMakeLists.txt'
       - '**/CMakeLists.txt'
       - '.gitmodules'
+      - '!**/*.md'
 
 permissions:
   contents: read
 
 concurrency:
-  group: wslg-${{ github.workflow }}-${{ github.ref }}-${{ inputs.azure_linux || 'both' }}-${{ inputs.architecture || 'x64' }}
+  group: ${{ github.event_name }}-wslg-${{ github.workflow }}-${{ github.ref }}-${{ inputs.azure_linux || 'both' }}-${{ inputs.architecture || 'x64' }}
   cancel-in-progress: true
 
 defaults:
@@ -174,13 +196,25 @@ jobs:
           echo "Docker platform: $DOCKER_DEFAULT_PLATFORM"
           echo "Build threads: $(nproc)"
 
+      - name: Select weekly package cache
+        id: packages
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache downloaded Ubuntu packages
+        if: github.event_name != 'schedule' && !inputs.clean_build && !inputs.refresh_dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-archives/*.deb
+          key: apt-v1-azl${{ matrix.major }}-${{ matrix.runner }}-${{ matrix.arch }}-${{ steps.packages.outputs.week }}-${{ hashFiles('.github/workflows/azure-linux-4.yml') }}
+
       - name: Install host dependencies
         run: |
           set -euo pipefail
 
           sudo apt-get update -qq
 
-          sudo apt-get install -y --no-install-recommends \
+          mkdir -p "$RUNNER_TEMP/apt-archives"
+          sudo apt-get -o Dir::Cache::archives="$RUNNER_TEMP/apt-archives" install -y --no-install-recommends \
             git \
             jq \
             python3 \
@@ -378,7 +412,69 @@ jobs:
           test -s build-and-export.sh
           bash -n build-and-export.sh
 
-      - name: Build and export WSLg system distro
+      - name: Set up isolated BuildKit builder
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 2
+
+      - name: Prepare reproducible build inputs
+        id: docker
+        env:
+          CLEAN: ${{ github.event_name == 'schedule' || inputs.clean_build == true }}
+          REFRESH: ${{ inputs.refresh_dependencies == true }}
+        run: |
+          bash ./build-and-export.sh --prepare
+          # Git indexes and reflogs vary per checkout. Supply PulseAudio's
+          # upstream tarball version before omitting vendor Git metadata.
+          (
+            cd vendor/pulseaudio
+            version=$(sh ./git-version-gen .tarball-version)
+            [[ "$version" =~ ^[0-9] ]]
+            printf '%s' "$version" > .tarball-version
+          )
+          cp .dockerignore Dockerfile.dockerignore
+          printf '\nvendor/**/.git\n' >> Dockerfile.dockerignore
+          scope="wslg-v1-azl$AZURE_LINUX_MAJOR-$TARGET_ARCH"
+          if [[ "$CLEAN" != true ]]; then
+            echo "from=type=gha,scope=$scope" >> "$GITHUB_OUTPUT"
+            if [[ "$REFRESH" == true ]]; then
+              echo "filters=build-env-$AZURE_LINUX_MAJOR,runtime-base-$AZURE_LINUX_MAJOR" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          # Only the default branch publishes the large intermediate layers.
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            echo "to=type=gha,scope=$scope,mode=max,ignore-error=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build WSLg with persistent layers
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          pull: true
+          platforms: ${{ matrix.platform }}
+          tags: ${{ steps.docker.outputs.image }}
+          build-args: ${{ steps.docker.outputs.args }}
+          cache-from: ${{ steps.docker.outputs.from }}
+          cache-to: ${{ steps.docker.outputs.to }}
+          no-cache: ${{ github.event_name == 'schedule' || inputs.clean_build == true }}
+          no-cache-filters: ${{ steps.docker.outputs.filters }}
+
+      - name: Report BuildKit layer reuse
+        run: |
+          log="$RUNNER_TEMP/build-logs/buildkit.log"
+          if docker buildx history logs --progress=plain > "$log" 2>&1; then
+            awk '/^#[0-9]+ CACHED/ { hits++ }
+                 /^#[0-9]+ DONE/ { done++ }
+                 END { printf "BuildKit steps — %d cached, %d executed\n", hits, done }' \
+              "$log" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Docker build history unavailable" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Export WSLg system distro
         env:
           EXPECTED_IMAGE: ${{ matrix.image }}
         run: |
@@ -388,7 +484,7 @@ jobs:
           echo "Architecture: $TARGET_ARCH"
           echo "Expected output: $EXPECTED_IMAGE"
 
-          bash ./build-and-export.sh \
+          bash ./build-and-export.sh --export \
             2>&1 | tee "$RUNNER_TEMP/build-logs/wslg-build.log"
 
           if [ ! -s "$EXPECTED_IMAGE" ]; then
