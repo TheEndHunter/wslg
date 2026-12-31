@@ -160,9 +160,8 @@ RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
         zlib-ng-compat-devel && \
     dnf5 clean all
 
-# Create an image with builds of FreeRDP and Weston
-FROM build-env-${AZURE_LINUX_MAJOR} AS dev
-
+# Keep changing provenance out of the compiler stages.
+FROM build-env-${AZURE_LINUX_MAJOR} AS provenance
 ARG WSLG_VERSION="<current>"
 ARG WSLG_COMMIT="<unknown>"
 ARG WSLG_ARCH="x86_64"
@@ -171,8 +170,6 @@ ARG FREERDP_COMMIT="<unknown>"
 ARG MESA_VERSION="<unknown>"
 ARG PULSEAUDIO_COMMIT="<unknown>"
 ARG WESTON_COMMIT="<unknown>"
-ARG SYSTEMDISTRO_DEBUG_BUILD
-ARG FREERDP_VERSION=2
 
 # Fail fast if any required --build-arg is missing or still holds a
 # placeholder value. We have to validate up-front because the values
@@ -225,6 +222,11 @@ RUN printf 'WSLg: %s\nArchitecture: %s\nBuilt: %s\nOS: %s\n\n' \
         'weston:'          "${WESTON_COMMIT}" \
         >> /work/versions.txt
 
+FROM build-env-${AZURE_LINUX_MAJOR} AS toolchain
+ARG SYSTEMDISTRO_DEBUG_BUILD
+ARG FREERDP_VERSION=2
+ARG WSLG_ARCH=x86_64
+WORKDIR /work
 #
 # Build runtime dependencies.
 #
@@ -262,6 +264,7 @@ ENV CXX=/usr/bin/g++
 COPY debuginfo /work/debuginfo
 RUN chmod +x /work/debuginfo/*.sh
 
+FROM toolchain AS mesa-build
 # Build DirectX-Headers
 COPY vendor/DirectX-Headers-1.0 /work/vendor/DirectX-Headers-1.0
 WORKDIR /work/vendor/DirectX-Headers-1.0
@@ -281,6 +284,7 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         -Dllvm=disabled && \
     ninja -C build -j8 install
 
+FROM toolchain AS audio-build
 # Build PulseAudio
 COPY vendor/pulseaudio /work/vendor/pulseaudio
 WORKDIR /work/vendor/pulseaudio
@@ -292,6 +296,7 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         -Dtests=false && \
     ninja -C build -j8 install
 
+FROM toolchain AS freerdp-build
 # Build FreeRDP
 COPY vendor/FreeRDP /work/vendor/FreeRDP
 WORKDIR /work/vendor/FreeRDP
@@ -319,6 +324,7 @@ RUN cmake -G Ninja \
 
 RUN /work/debuginfo/strip_debuginfo.sh "FreeRDP" "/work/debuginfo/FreeRDP${FREERDP_VERSION}.list"
 
+FROM freerdp-build AS channels-build
 # Build rdpapplist RDP virtual channel plugin
 COPY rdpapplist /work/rdpapplist
 WORKDIR /work/rdpapplist
@@ -328,6 +334,8 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
 
 RUN /work/debuginfo/strip_debuginfo.sh "rdpapplist" "/work/debuginfo/rdpapplist.list"
 
+FROM channels-build AS weston-build
+COPY --from=mesa-build /work/build/ /work/build/
 # Build Weston
 COPY vendor/weston /work/vendor/weston
 WORKDIR /work/vendor/weston
@@ -360,6 +368,7 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
 
 RUN /work/debuginfo/strip_debuginfo.sh "weston" "/work/debuginfo/weston.list"
 
+FROM freerdp-build AS daemon-build
 # Build WSLGd Daemon
 ENV CC=/usr/bin/clang
 ENV CXX=/usr/bin/clang++
@@ -371,6 +380,12 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
     ninja -C build -j8 install
 
 RUN /work/debuginfo/strip_debuginfo.sh "WSLGd" "/work/debuginfo/WSLGd.list"
+
+# Merge installed files, including split debug information, before packaging.
+FROM weston-build AS dev
+COPY --from=audio-build /work/build/ /work/build/
+COPY --from=daemon-build /work/build/ /work/build/
+COPY --from=provenance /work/versions.txt /work/versions.txt
 
 # Gather debuginfo to a tar file. strip_debuginfo.sh above already
 # populated /work/build/debuginfo with per-binary .debug files; this
@@ -549,7 +564,7 @@ RUN cat /etc/pulse/default_wslg.pa >> /etc/pulse/default.pa
 RUN rm /etc/pulse/default_wslg.pa
 
 # Copy the licensing information for PulseAudio
-COPY --from=dev /work/vendor/pulseaudio/GPL \
+COPY --from=audio-build /work/vendor/pulseaudio/GPL \
                 /work/vendor/pulseaudio/LGPL \
                 /work/vendor/pulseaudio/LICENSE \
                 /work/vendor/pulseaudio/NEWS \
@@ -562,7 +577,7 @@ COPY --from=dev /work/vendor/weston/COPYING /usr/share/doc/weston/COPYING
 COPY --from=dev /work/vendor/FreeRDP/LICENSE /usr/share/doc/FreeRDP/LICENSE
 
 # copy the documentation and licensing information for mesa
-COPY --from=dev /work/vendor/mesa/docs /usr/share/doc/mesa/
+COPY --from=mesa-build /work/vendor/mesa/docs /usr/share/doc/mesa/
 
 # WSLGd shares /usr/share/doc at /mnt/wslg/doc. Run this opt-in launcher
 # in the user distribution, where Waydroid and the session bus live.
