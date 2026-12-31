@@ -21,11 +21,11 @@ The system distro is essentially a Linux container packaged and distributed as a
 
 For folks who want to tinker with or customize their system distro, we give the ability to run a private version of the system distro. When running a private version of WSLg, Windows will load and run your private and ignore the Microsoft published one. If you update your WSL setup (`wsl --update`), the Microsoft published WSLg vhd will be updated, but you will continue to be running your private. You can switch between the Microsoft pulished WSLg system distro and a private one at any time although it does require restarting WSL (`wsl --shutdown`).
 
-The WSLg system distro is built using docker build. We essentially start from a [Azure Linux 3.0](https://github.com/microsoft/azurelinux) base image, install various packages, then build and install version of Weston, FreeRDP and PulseAudio from our mirror repo. This repository contains a Dockerfile and supporting tools to build the WSLg container and convert the container into an ext4 vhd that Windows will load as the system distro.
+The WSLg system distro is built using docker build. We essentially start from an [Azure Linux](https://github.com/microsoft/azurelinux) base image (3.0 by default), install various packages, then build and install version of Weston, FreeRDP and PulseAudio from our mirror repo. This repository contains a Dockerfile and supporting tools to build the WSLg container and convert the container into an ext4 vhd that Windows will load as the system distro.
 
 ## Build instructions
 
-0. Install and start Docker in a Linux or WSL 2 environment.
+0. Use Docker with BuildKit and Go 1.23 or newer in Linux or WSL 2.
 
 ```
     sudo apt-get update
@@ -36,7 +36,7 @@ The WSLg system distro is built using docker build. We essentially start from a 
 1. Clone the WSLg project:
 
 ```
-    git clone https://github.com/microsoft/wslg wslg
+    git clone https://github.com/TheEndHunter/wslg wslg
 ```
 
 2. Clone the vendor sub-projects (FreeRDP, Weston, PulseAudio, Mesa, DirectX-Headers) into `wslg/vendor/`. The Dockerfile (and `build-and-export.sh`) expect the source code to live there. Use the `working` branch for the mirrored projects; `main` tracks upstream.
@@ -77,6 +77,33 @@ The WSLg system distro is built using docker build. We essentially start from a 
     # reproducibility.
     go run github.com/Microsoft/hcsshim/cmd/tar2ext4@v0.13.0 -vhd -i system_x64.tar -o system.vhd
     ```
+
+## Testing Azure Linux 4
+
+Follow the [build instructions](#build-instructions) through cloning the vendor sources. From the root of this fork on x64, run
+
+```bash
+AZURE_LINUX_MAJOR=4 ./build-and-export.sh
+```
+
+This selects the Azure Linux 4 compiler and runtime images, checks the staged binaries and plugins, and produces `system_x64_azl4.tar` and `system_x64_azl4.vhd`. The default build still produces `system_x64.vhd`. For a manual Docker build, add `--build-arg AZURE_LINUX_MAJOR=4` to the build arguments above. Use `AZURE_LINUX_4_IMAGE` as a Docker build argument to pin a specific Azure Linux 4 image digest.
+
+1. Copy the new VHD to `C:\Files\system_x64_azl4.vhd` on Windows. Record the existing `systemDistro` value if present. Set the following line under the existing `[wsl2]` section in `%USERPROFILE%\.wslconfig`, creating the section if needed. Keep any custom kernel and module settings.
+
+    ```ini
+    systemDistro=C:\\Files\\system_x64_azl4.vhd
+    ```
+
+2. Save your work in all WSL distributions. Run `wsl --shutdown` in PowerShell and reopen your user distribution.
+3. In a second PowerShell window, run `wsl --system -d <DistroName>` with the name of that user distribution. Run `cat /etc/os-release` in the system shell and confirm `ID=azurelinux` and a version starting with 4. Check `cat /etc/versions.txt` for the WSLg commit.
+4. In your **user distribution**, check the sockets and open a Linux GUI application. Test sound playback too. If using Waydroid, run the optional [launcher check](samples/waydroid/README.md) here.
+
+    ```bash
+    test -S /mnt/wslg/runtime-dir/wayland-0 && test -S /mnt/wslg/PulseServer && echo "WSLg sockets ready"
+    python3 /mnt/wslg/doc/wslg/waydroid/wslg_waydroid.py --check
+    ```
+
+To roll back, restore the previous `systemDistro` value or remove the line if it was absent. Save your work, run `wsl --shutdown` again and reopen WSL.
 
 ## Installing a private version of the WSLg system distro
 

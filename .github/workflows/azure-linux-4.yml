@@ -1,0 +1,56 @@
+name: Build WSLg on Azure Linux 4
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/azure-linux-4.yml
+      - Dockerfile
+      - config/azurelinux4-builddeps.repo
+      - build-and-export.sh
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        major: ['4', '3']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Fetch the vendor sources used by local builds
+        run: |
+          git clone --depth 1 -b working https://github.com/microsoft/FreeRDP-mirror vendor/FreeRDP
+          git clone --depth 1 -b working https://github.com/microsoft/weston-mirror vendor/weston
+          # PulseAudio derives its Meson version from the nearest release tag.
+          git clone --single-branch -b working https://github.com/microsoft/PulseAudio-mirror vendor/pulseaudio
+          git clone --depth 1 -b v1.608.0 https://github.com/microsoft/DirectX-Headers.git vendor/DirectX-Headers-1.0
+          git clone --depth 1 -b mesa-23.1.0 https://gitlab.freedesktop.org/mesa/mesa.git vendor/mesa
+      - name: Build and export the x64 system distro
+        env:
+          AZURE_LINUX_MAJOR: ${{ matrix.major }}
+        run: |
+          ./build-and-export.sh
+          if [ "$AZURE_LINUX_MAJOR" = 4 ]; then
+            test -s system_x64_azl4.vhd
+            sha256sum system_x64_azl4.vhd | tee system_x64_azl4.vhd.sha256
+          else
+            test -s system_x64.vhd
+          fi
+      - name: Retain the Azure Linux 4 test image for one week
+        if: matrix.major == '4'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: wslg-azure-linux-4-x64
+          path: |
+            system_x64_azl4.vhd
+            system_x64_azl4.vhd.sha256
+          if-no-files-found: error
+          retention-days: 7

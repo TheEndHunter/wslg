@@ -4,6 +4,13 @@
 # are intentionally derived with fall-through defaults below.
 set -eo pipefail
 
+major=${AZURE_LINUX_MAJOR-3}
+case "$major" in
+    3) image=system-distro-x64; output=system_x64 ;;
+    4) image=system-distro-x64-azl4; output=system_x64_azl4 ;;
+    *) echo "AZURE_LINUX_MAJOR must be 3 or 4" >&2; exit 2 ;;
+esac
+
 # Local dev build: derive a clean NuGet-style version plus the full
 # commit SHA for the wslg repo, plus version identifiers for each
 # vendor component, all of which the Dockerfile bakes into
@@ -32,7 +39,8 @@ PULSEAUDIO_COMMIT=$(vendor_commit vendor/pulseaudio)
 WESTON_COMMIT=$(vendor_commit vendor/weston)
 
 echo "=== Building Docker image (WSLG_VERSION=$WSLG_VERSION WSLG_COMMIT=$WSLG_COMMIT) ==="
-docker build -f Dockerfile -t system-distro-x64 . \
+DOCKER_BUILDKIT=1 docker build -f Dockerfile -t "$image" . \
+    --build-arg AZURE_LINUX_MAJOR="$major" \
     --build-arg WSLG_VERSION="$WSLG_VERSION" \
     --build-arg WSLG_COMMIT="$WSLG_COMMIT" \
     --build-arg WSLG_ARCH=x86_64 \
@@ -44,13 +52,15 @@ docker build -f Dockerfile -t system-distro-x64 . \
 
 echo ""
 echo "=== Exporting Docker container to tar ==="
-docker export $(docker create system-distro-x64) > system_x64.tar
+container=$(docker create "$image")
+trap 'docker rm "$container" >/dev/null' EXIT
+docker export "$container" > "$output.tar"
 
 echo ""
 echo "=== Converting tar to VHD ==="
 # Run tar2ext4 directly from GitHub
-go run github.com/Microsoft/hcsshim/cmd/tar2ext4@v0.13.0 -vhd -i system_x64.tar -o system_x64.vhd
+go run github.com/Microsoft/hcsshim/cmd/tar2ext4@v0.13.0 -vhd -i "$output.tar" -o "$output.vhd"
 echo ""
 echo "=== Done! ==="
-echo "Output file: $(pwd)/system_x64.vhd"
-ls -lh system_x64.vhd
+echo "Output file: $(pwd)/$output.vhd"
+ls -lh "$output.vhd"
