@@ -68,3 +68,42 @@ Open an Android app, check keyboard and pointer input, and play audio. If the
 session fails, inspect `waydroid log` and `systemctl status waydroid-container`.
 To run the launcher tests from the checkout, use
 `python3 -m unittest discover -s samples/waydroid`.
+
+## Experimental WSLg VirGL server (Azure Linux 4, x86_64)
+
+Use only in a trusted development environment. Vtest is a test protocol with
+no client authentication. Processes sharing UID 1000 across WSL distributions
+and privileged users can access this renderer. Leave it disabled on shared
+systems. No TCP port is opened.
+
+With the updated system VHD selected, add these keys to the existing
+`[system-distro-env]` section of `%USERPROFILE%\.wslgconfig`, creating it
+if necessary. Omit the second key for Mesa's default GPU.
+
+```ini
+[system-distro-env]
+WSLG_VIRGL=1
+WSLG_VIRGL_ADAPTER=NVIDIA
+```
+
+Save work in all distributions before running `wsl --shutdown` in PowerShell.
+Reopen Ubuntu as UID 1000. Stop any manually started Ubuntu test server so a
+client ignoring the socket override cannot give a false positive. Use Mesa
+with virpipe and VTEST_SOCKET_NAME support, and install mesa-utils.
+
+```sh
+python3 /mnt/wslg/doc/wslg/waydroid/wslg_waydroid.py --check-virgl
+VTEST_SOCKET_NAME=/mnt/wslg/virgl/vtest LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=virpipe glxgears
+```
+
+The client uses Mesa's software loader to select virpipe. The server uses
+surfaceless EGL with D3D12. Look for a GLES renderer such as
+`virgl (D3D12 (NVIDIA GeForce RTX 3090))`. GBM can fail without /dev/dri.
+Check /mnt/wslg/versions.txt for virglrenderer-test-server, /dev/dxg for
+GPU access and /mnt/wslg/stderr.log for startup errors. Keep the socket
+directory private. To disable, remove both keys and repeat shutdown.
+
+This checks Linux OpenGL ES forwarding only. It leaves Waydroid unchanged.
+Android still needs a compatible EGL/virpipe driver, buffer allocation and
+presentation support, and controlled access to the socket. The GBM gralloc
+setting alone cannot provide those on a DXG-only machine.

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -106,15 +107,58 @@ def launch(env, private, nested):
         return status if status >= 0 else 128 - status
 
 
+def check_virgl(directory):
+    """Verify host EGL forwarding independently of Android startup."""
+    endpoint = directory / "vtest"
+    try:
+        folder = directory.lstat()
+        if (not stat.S_ISDIR(folder.st_mode) or stat.S_IMODE(folder.st_mode) != 0o700
+                or folder.st_uid != os.geteuid()):
+            raise RuntimeError("VirGL requires a private directory owned by your UID.")
+        node = endpoint.lstat()
+        if not stat.S_ISSOCK(node.st_mode) or node.st_uid != folder.st_uid:
+            raise RuntimeError(f"Unexpected VirGL socket type or owner at {endpoint}")
+    except FileNotFoundError as error:
+        raise RuntimeError("Missing WSLg VirGL socket. Check WSLG_VIRGL and /dev/dxg.") from error
+
+    env = dict(os.environ, LC_ALL="C", LIBGL_ALWAYS_SOFTWARE="1",
+               GALLIUM_DRIVER="virpipe", VTEST_SOCKET_NAME=str(endpoint))
+    try:
+        result = subprocess.run(["eglinfo", "-B"], env=env, text=True, timeout=20,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except FileNotFoundError as error:
+        raise RuntimeError("Install eglinfo (mesa-utils on Ubuntu).") from error
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("VirGL EGL probe timed out.") from error
+
+    # eglinfo probes every platform. GBM can fail on a working DXG system.
+    for line in result.stdout.splitlines():
+        label, _, renderer = line.strip().partition(":")
+        renderer = renderer.strip()
+        if (label == "OpenGL ES profile renderer" and renderer.startswith("virgl (D3D12 (")
+                and not any(x in renderer.lower() for x in
+                            ("llvmpipe", "softpipe", "warp", "basic render", "software"))):
+            print("WSLg host GLES renderer:", renderer)
+            return 0
+    raise RuntimeError(f"No hardware VirGL/D3D12 GLES renderer reported via {endpoint}.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nested", action="store_true",
                         help="run Waydroid in a separate Weston window")
     parser.add_argument("--check", action="store_true",
                         help="check host sockets, binderfs and memfd without starting Android")
+    parser.add_argument("--check-virgl", action="store_true",
+                        help="test WSLg GPU forwarding without starting Android")
     args = parser.parse_args()
+    if args.check_virgl and (args.check or args.nested):
+        parser.error("run --check-virgl separately")
     if os.geteuid() == 0:
         parser.error("run as your normal WSL user without sudo")
+
+    if args.check_virgl:
+        return check_virgl(Path("/mnt/wslg/virgl"))
 
     with tempfile.TemporaryDirectory(prefix="wslg-waydroid-", dir="/tmp") as tmp:
         private = Path(tmp)

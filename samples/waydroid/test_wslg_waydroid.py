@@ -157,5 +157,44 @@ class WaydroidTests(unittest.TestCase):
             spawn.assert_called_once()
 
 
+class VirglTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+
+    def test_missing_or_unsafe_socket(self):
+        with self.assertRaisesRegex(RuntimeError, "Missing"):
+            launcher.check_virgl(self.directory)
+        (self.directory / "vtest").touch()
+        with self.assertRaisesRegex(RuntimeError, "type or owner"):
+            launcher.check_virgl(self.directory)
+        self.directory.chmod(0o755)
+        with self.assertRaisesRegex(RuntimeError, "private"):
+            launcher.check_virgl(self.directory)
+
+    @patch("wslg_waydroid.stat.S_ISSOCK", return_value=True)
+    @patch("wslg_waydroid.subprocess.run")
+    def test_renderer(self, run, _socket):
+        endpoint = self.directory / "vtest"
+        endpoint.touch()
+        label = "OpenGL ES profile renderer: "
+        run.return_value.stdout = ("GBM platform: eglInitialize failed\n" + label +
+                                   "virgl (D3D12 (NVIDIA GeForce RTX 3090))")
+        self.assertEqual(launcher.check_virgl(self.directory), 0)
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(env["VTEST_SOCKET_NAME"], str(endpoint))
+        self.assertEqual(env["GALLIUM_DRIVER"], "virpipe")
+        self.assertEqual(env["LIBGL_ALWAYS_SOFTWARE"], "1")
+        for renderer in ("D3D12 (AMD)", "virgl (llvmpipe)",
+                         "virgl (D3D12 (Microsoft Basic Render Driver))"):
+            run.return_value.stdout = label + renderer
+            with self.assertRaisesRegex(RuntimeError, "No hardware"):
+                launcher.check_virgl(self.directory)
+        run.side_effect = subprocess.TimeoutExpired("eglinfo", 20)
+        with self.assertRaisesRegex(RuntimeError, "timed out"):
+            launcher.check_virgl(self.directory)
+
+
 if __name__ == "__main__":
     unittest.main()
