@@ -126,6 +126,12 @@ RUN echo "== Install UI dependencies ==" && \
             xorg-x11-server-Xwayland-devel \
             xorg-x11-util-macros
 
+# Mesa 26 requires Meson >= 1.5. Keep the newer tooling in the builder.
+RUN tdnf install -y python3-pip && \
+    python3 -m pip install --no-cache-dir --target=/opt/mesa-tools \
+        meson==1.8.5 PyYAML==6.0.3 packaging==25.0
+ENV PYTHONPATH=/opt/mesa-tools
+
 # Azure Linux 4 splits development files and uses DNF5. Keep builddeps out
 # of the final image. All WSLg components are built against the selected OS.
 FROM ${AZURE_LINUX_4_IMAGE} AS build-env-4
@@ -262,12 +268,13 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         -Dbuild-test=false && \
     ninja -C build -j8 install
 
-# Build mesa with the minimal options we need.
+# Mesa uses its hash-pinned wayland-protocols wrap on older build hosts.
 COPY vendor/mesa /work/vendor/mesa
 WORKDIR /work/vendor/mesa
 RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE_NODEBUGSTRIP} \
-        -Dgallium-drivers=swrast,d3d12 \
+        -Dgallium-drivers=softpipe,d3d12 \
+        -Dgallium-d3d12-video=disabled \
         -Dvulkan-drivers= \
         -Dllvm=disabled && \
     ninja -C build -j8 install

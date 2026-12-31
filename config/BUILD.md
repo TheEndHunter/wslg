@@ -20,16 +20,11 @@ For self-hosting WSLG check use this instructions https://github.com/microsoft/w
     git clone https://github.com/microsoft/pulseaudio-mirror.git vendor/pulseaudio -b working
     ```
 
-2. Download the mesa and directx headers code.
+2. Fetch the pinned Mesa and DirectX sources.
 
-    ```
-    wget https://azurelinuxsrcstorage.blob.core.windows.net/sources/core/mesa-23.1.0.tar.xz
-    tar -xf mesa-23.1.0.tar.xz -C vendor
-    mv vendor/mesa-23.1.0 vendor/mesa
-
-    wget https://github.com/microsoft/DirectX-Headers/archive/refs/tags/v1.608.0.tar.gz
-    tar -xvf v1.608.0.tar.gz -C vendor
-    mv vendor/DirectX-Headers-1.608.0 vendor/DirectX-Headers-1.0
+    ```bash
+    git clone --depth 1 -b mesa-26.3.3 https://gitlab.freedesktop.org/mesa/mesa.git vendor/mesa
+    git clone --depth 1 -b v1.621.0 https://github.com/microsoft/DirectX-Headers.git vendor/DirectX-Headers-1.0
     ```
 
 3. From the repository root, use Docker with BuildKit and Go 1.23 or newer to build one of the x64 system images.
