@@ -7,7 +7,7 @@ to Waydroid. You can run it from a checkout without rebuilding WSLg.
 ## Before the first launch
 
 1. Boot WSL 2 with Binder IPC, binderfs and memfd enabled. The
-   [WSL 6.18 kernel](https://github.com/TheEndHunter/WSL2-Linux-Kernel/tree/linux-msft-wsl-6.18.y#android-containers-with-waydroid)
+   [WSL 7.3.11 kernel](https://github.com/TheEndHunter/WSL2-Linux-Kernel/tree/linux-msft-wsl-7.3.y#android-containers-with-waydroid)
    has build instructions. Install the matching modules VHDX for bridge and
    netfilter support.
 2. Enable [systemd in WSL](https://learn.microsoft.com/windows/wsl/systemd)
