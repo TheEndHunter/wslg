@@ -16,7 +16,7 @@ on:
       architecture:
         description: Target architecture
         required: true
-        default: both
+        default: x64
         type: choice
         options:
           - both
@@ -62,7 +62,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: wslg-${{ github.workflow }}-${{ github.ref }}-${{ inputs.azure_linux || 'both' }}-${{ inputs.architecture || 'both' }}
+  group: wslg-${{ github.workflow }}-${{ github.ref }}-${{ inputs.azure_linux || 'both' }}-${{ inputs.architecture || 'x64' }}
   cancel-in-progress: true
 
 defaults:
@@ -82,7 +82,7 @@ jobs:
         id: matrix
         env:
           AZL_TARGET: ${{ inputs.azure_linux || 'both' }}
-          ARCH_TARGET: ${{ inputs.architecture || 'both' }}
+          ARCH_TARGET: ${{ inputs.architecture || 'x64' }}
         run: |
           set -euo pipefail
 
@@ -184,7 +184,6 @@ jobs:
             git \
             jq \
             python3 \
-            qemu-utils \
             e2fsprogs \
             util-linux \
             rsync \
@@ -413,19 +412,10 @@ jobs:
 
           file "$SYSTEM_IMAGE"
 
-          qemu-img info "$SYSTEM_IMAGE" \
-            | tee "$RUNNER_TEMP/build-logs/image-info.txt"
-
-          qemu-img info --output=json "$SYSTEM_IMAGE" \
-            > "$RUNNER_TEMP/build-logs/image-info.json"
-
-          jq -e '
-            (
-              .format == "vpc"
-              or .format == "vhdx"
-            )
-            and .["virtual-size"] > 0
-          ' "$RUNNER_TEMP/build-logs/image-info.json"
+          # tar2ext4 appends a fixed VHD footer with no CHS geometry.
+          # Format autodetection can report raw even for a valid image.
+          python3 scripts/check-fixed-vhd.py "$SYSTEM_IMAGE" \
+            | tee "$RUNNER_TEMP/build-logs/image-info.json"
 
           ls -lh "$SYSTEM_IMAGE"
 
