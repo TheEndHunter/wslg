@@ -39,7 +39,7 @@ PULSEAUDIO_COMMIT=$(vendor_commit vendor/pulseaudio)
 WESTON_COMMIT=$(vendor_commit vendor/weston)
 
 echo "=== Building Docker image (WSLG_VERSION=$WSLG_VERSION WSLG_COMMIT=$WSLG_COMMIT) ==="
-DOCKER_BUILDKIT=1 docker build -f Dockerfile -t "$image" . \
+DOCKER_BUILDKIT=1 docker build --pull -f Dockerfile -t "$image" . \
     --build-arg AZURE_LINUX_MAJOR="$major" \
     --build-arg WSLG_VERSION="$WSLG_VERSION" \
     --build-arg WSLG_COMMIT="$WSLG_COMMIT" \
@@ -58,8 +58,7 @@ docker export "$container" > "$output.tar"
 
 echo ""
 echo "=== Converting tar to VHD ==="
-# Run tar2ext4 directly from GitHub
-go run github.com/Microsoft/hcsshim/cmd/tar2ext4@v0.13.0 -vhd -i "$output.tar" -o "$output.vhd"
+./devops/tar2ext4.sh "$output.tar" "$output.vhd"
 echo ""
 echo "=== Done! ==="
 echo "Output file: $(pwd)/$output.vhd"

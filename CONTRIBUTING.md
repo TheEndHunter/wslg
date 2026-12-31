@@ -25,7 +25,7 @@ The WSLg system distro is built using docker build. We essentially start from an
 
 ## Build instructions
 
-0. Use Docker with BuildKit and Go 1.23 or newer in Linux or WSL 2.
+0. Use Docker with BuildKit and Python 3 and Go 1.26.8 or newer in Linux or WSL 2.
 
 ```
     sudo apt-get update
@@ -72,10 +72,7 @@ The WSLg system distro is built using docker build. We essentially start from an
         --build-arg WESTON_COMMIT="$(git -C wslg/vendor/weston rev-parse HEAD)"
     sudo docker export "$(sudo docker create system-distro-x64)" > system_x64.tar
 
-    # Convert the tar to an ext4 VHD. tar2ext4 is part of hcsshim; the
-    # CI pipeline pins hcsshim v0.13.0, so do the same locally for
-    # reproducibility.
-    go run github.com/Microsoft/hcsshim/cmd/tar2ext4@v0.13.0 -vhd -i system_x64.tar -o system.vhd
+    ./wslg/devops/tar2ext4.sh system_x64.tar system.vhd
     ```
 
 ## Testing Azure Linux 4

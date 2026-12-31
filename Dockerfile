@@ -10,6 +10,7 @@ FROM ${MARINER_IMAGE} AS build-env-3
 # Install all the required packages for building. This list is probably
 # longer than necessary.
 RUN echo "== Install Git/CA certificates ==" && \
+    tdnf update -y && \
     tdnf install -y \
         git \
         ca-certificates
@@ -129,7 +130,7 @@ RUN echo "== Install UI dependencies ==" && \
 # Mesa 26 requires Meson >= 1.5. Keep the newer tooling in the builder.
 RUN tdnf install -y python3-pip && \
     python3 -m pip install --no-cache-dir --target=/opt/mesa-tools \
-        meson==1.8.5 PyYAML==6.0.3 packaging==25.0
+        meson==1.13.1 PyYAML==6.0.5 packaging==26.4
 ENV PYTHONPATH=/opt/mesa-tools
 
 # Azure Linux 4 splits development files and uses DNF5. Keep builddeps out
@@ -137,6 +138,7 @@ ENV PYTHONPATH=/opt/mesa-tools
 FROM ${AZURE_LINUX_4_IMAGE} AS build-env-4
 COPY config/azurelinux4-builddeps.repo /etc/yum.repos.d/
 RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
+    dnf5 -y --setopt=install_weak_deps=False upgrade && \
     dnf5 -y --setopt=install_weak_deps=False install \
         alsa-lib-devel binutils bison ca-certificates cairo-devel clang cmake \
         dbus-devel dbus-glib-devel diffutils elfutils-devel expat-devel \
@@ -387,6 +389,7 @@ RUN if [ -z "$SYSTEMDISTRO_DEBUG_BUILD" ] ; then \
 FROM ${MARINER_IMAGE} AS runtime-base-3
 
 RUN echo "== Install Core/UI Runtime Dependencies ==" && \
+    tdnf update -y && \
     tdnf    install -y \
             busybox \
             ca-certificates \
@@ -491,12 +494,13 @@ RUN tdnf clean all
 FROM ${AZURE_LINUX_4_IMAGE} AS runtime-base-4
 ARG SYSTEMDISTRO_DEBUG_BUILD
 RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
+    dnf5 -y --setopt=install_weak_deps=False upgrade && \
     dnf5 -y --setopt=install_weak_deps=False install \
         adwaita-cursor-theme alsa-lib bash busybox ca-certificates cairo chrony \
         containerd containernetworking-plugins dbus-daemon dbus-glib dbus-tools \
         dbus-x11 dejavu-sans-fonts dhcpcd docker-buildx docker-cli e2fsprogs \
         expat findutils fontconfig glibc-common grep gzip iproute iptables kmod \
-        libatomic libcap libdrm libepoxy libevdev libgudev libicu libinput \
+        libatomic libcap libdrm libepoxy libevdev libglvnd-gles libgudev libicu libinput \
         libjpeg-turbo libpciaccess libpng librsvg2 libsndfile libstdc++ \
         libtool-ltdl libusb1 libwayland-client libwayland-cursor libwayland-egl \
         libwayland-server libwebp libxcb libxkbcommon libxml2 libICE libSM \
@@ -565,7 +569,8 @@ COPY --from=dev /work/versions.txt /etc/versions.txt
 RUN if [ "$AZURE_LINUX_MAJOR" = 4 ]; then \
         set -e; \
         ldconfig; \
-        for binary in /usr/bin/WSLGd /usr/lib/libweston-*/rdp-backend.so \
+        for binary in /usr/lib/libEGL_mesa.so.0 /usr/lib/dri/d3d12_dri.so \
+            /usr/bin/WSLGd /usr/lib/libweston-*/rdp-backend.so \
             /usr/lib/libweston-*/xwayland.so /usr/lib/libweston-*/gl-renderer.so \
             /usr/lib/weston/rdprail-shell.so /usr/lib/weston/wslgd-notify.so \
             /usr/lib/rdpapplist/librdpapplist-server.so \

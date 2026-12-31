@@ -4,8 +4,8 @@
             "Component": { 
                 "Type": "git", 
                 "Git": {
-                    "RepositoryUrl": "https://github.com/pulseaudio/pulseaudio", 
-                    "CommitHash": "0e691b96640919b1c7ed91ae9240761c5775deeb"
+                    "RepositoryUrl": "https://github.com/microsoft/PulseAudio-mirror.git",
+                    "CommitHash": "c33051f2296af748ac5cd13e51abfac4d129e4c7"
                 }
             },
             "DevelopmentDependency": false
@@ -14,8 +14,8 @@
             "Component": { 
                 "Type": "git", 
                 "Git": {
-                    "RepositoryUrl": "https://github.com/wayland-project/weston", 
-                    "CommitHash": "04d3ae265d8d8f84352c8dac21ec40b2fe07e7d2"
+                    "RepositoryUrl": "https://github.com/microsoft/weston-mirror.git",
+                    "CommitHash": "7fbf69314f8a74450c265650232f66f59a4e0630"
                 }
             },
             "DevelopmentDependency": false
@@ -24,8 +24,8 @@
             "Component": { 
                 "Type": "git", 
                 "Git": {
-                    "RepositoryUrl": "https://github.com/FreeRDP/FreeRDP", 
-                    "CommitHash": "39f56443f2dc50e0dcfa52d4f8f15008d5b8ed8e"
+                    "RepositoryUrl": "https://github.com/microsoft/FreeRDP-mirror.git",
+                    "CommitHash": "f31f15e7cc3dd3c84916ca5241f67fcb74c915cb"
                 }
             },
             "DevelopmentDependency": false

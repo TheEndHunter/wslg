@@ -27,7 +27,7 @@ For self-hosting WSLG check use this instructions https://github.com/microsoft/w
     git clone --depth 1 -b v1.621.0 https://github.com/microsoft/DirectX-Headers.git vendor/DirectX-Headers-1.0
     ```
 
-3. From the repository root, use Docker with BuildKit and Go 1.23 or newer to build one of the x64 system images.
+3. From the repository root, use Docker with BuildKit and Python 3 and Go 1.26.8 or newer to build one of the x64 system images.
 
     ```bash
     ./build-and-export.sh                        # Azure Linux 3, system_x64.vhd
