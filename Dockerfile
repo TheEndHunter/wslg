@@ -409,6 +409,7 @@ RUN echo "== Install Core/UI Runtime Dependencies ==" && \
             icu \
             iptables \
             kmod \
+            libglvnd-gles \
             libinput \
             libjpeg-turbo \
             libltdl \
@@ -514,12 +515,9 @@ RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
     fi && \
     dnf5 clean all && \
     "$(command -v busybox)" --install -s && \
-    ln -s Adwaita /usr/share/icons/whiteglass && \
-    mkdir -p /etc/ld.so.conf.d && \
-    printf '%s\n' /usr/lib /usr/lib/pulseaudio > /etc/ld.so.conf.d/wslg.conf
+    ln -s Adwaita /usr/share/icons/whiteglass
 
 FROM runtime-base-${AZURE_LINUX_MAJOR} AS runtime
-ARG AZURE_LINUX_MAJOR
 
 # Create wslg user.
 RUN useradd -u 1000 --create-home wslg && \
@@ -566,23 +564,23 @@ COPY samples/waydroid/wslg_waydroid.py samples/waydroid/README.md /usr/share/doc
 COPY --from=dev /work/versions.txt /etc/versions.txt
 
 # Resolve the staged libraries and check the image before exporting a VHD.
-RUN if [ "$AZURE_LINUX_MAJOR" = 4 ]; then \
-        set -e; \
-        ldconfig; \
-        for binary in /usr/lib/libEGL_mesa.so.0 /usr/lib/dri/d3d12_dri.so \
-            /usr/bin/WSLGd /usr/lib/libweston-*/rdp-backend.so \
-            /usr/lib/libweston-*/xwayland.so /usr/lib/libweston-*/gl-renderer.so \
-            /usr/lib/weston/rdprail-shell.so /usr/lib/weston/wslgd-notify.so \
-            /usr/lib/rdpapplist/librdpapplist-server.so \
-            /usr/lib/pulseaudio/modules/module-rdp-sink.so \
-            /usr/lib/pulseaudio/modules/module-rdp-source.so; do \
-            deps=$(ldd "$binary"); \
-            if echo "$deps" | grep -q 'not found'; then \
-                echo "$binary: $deps" >&2; exit 1; \
-            fi; \
-        done; \
-        /usr/bin/weston --version && /usr/bin/pulseaudio --version && \
-        /usr/bin/Xwayland -version; \
-    fi
+RUN set -e; \
+    mkdir -p /etc/ld.so.conf.d; \
+    printf '%s\n' /usr/lib /usr/lib/pulseaudio > /etc/ld.so.conf.d/wslg.conf; \
+    ldconfig; \
+    for binary in /usr/lib/libEGL_mesa.so.0 /usr/lib/dri/d3d12_dri.so \
+        /usr/bin/WSLGd /usr/lib/libweston-*/rdp-backend.so \
+        /usr/lib/libweston-*/xwayland.so /usr/lib/libweston-*/gl-renderer.so \
+        /usr/lib/weston/rdprail-shell.so /usr/lib/weston/wslgd-notify.so \
+        /usr/lib/rdpapplist/librdpapplist-server.so \
+        /usr/lib/pulseaudio/modules/module-rdp-sink.so \
+        /usr/lib/pulseaudio/modules/module-rdp-source.so; do \
+        deps=$(ldd "$binary"); \
+        if echo "$deps" | grep -q 'not found'; then \
+            echo "$binary: $deps" >&2; exit 1; \
+        fi; \
+    done; \
+    /usr/bin/weston --version && /usr/bin/pulseaudio --version && \
+    /usr/bin/Xwayland -version
 
 CMD /usr/bin/WSLGd
