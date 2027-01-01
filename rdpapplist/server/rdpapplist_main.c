@@ -260,7 +260,11 @@ static wStream* rdpapplist_server_single_packet_new(UINT32 cmdId, UINT32 length)
 {
 	UINT error;
 	RDPAPPLIST_HEADER header;
-	wStream* s = Stream_New(NULL, RDPAPPLIST_HEADER_SIZE + length);
+	wStream* s;
+
+	if (length > UINT32_MAX - RDPAPPLIST_HEADER_SIZE)
+		return NULL;
+	s = Stream_New(NULL, RDPAPPLIST_HEADER_SIZE + length);
 
 	if (!s)
 	{
@@ -320,9 +324,17 @@ out:
  *
  * @return 0 on success, otherwise a Win32 error code
  */
+static BOOL rdpapplist_valid_string(const RAIL_UNICODE_STRING* value)
+{
+	return value->length <= RDPAPPLIST_MAX_STRING_SIZE &&
+	       (value->length % 2 == 0) &&
+	       (value->length == 0 || value->string != NULL);
+}
+
 static UINT rdpapplist_send_caps(RdpAppListServerContext *context, const RDPAPPLIST_SERVER_CAPS_PDU *caps)
 {
-	if (caps->appListProviderName.length > RDPAPPLIST_MAX_STRING_SIZE)
+	if (!rdpapplist_valid_string(&caps->appListProviderName) ||
+	    !rdpapplist_valid_string(&caps->appListProviderUniqueId))
 	{
 		WLog_ERR(TAG, "rdpapplist_send_caps: appProviderName is too large.");
 		return ERROR_INVALID_DATA;
@@ -360,7 +372,7 @@ static UINT rdpapplist_send_update_applist(RdpAppListServerContext* context, con
 	UINT32 len = 4; // flags.
 	if (updateAppList->flags & RDPAPPLIST_FIELD_ID)
 	{
-		if (updateAppList->appId.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&updateAppList->appId))
 		{
 			WLog_ERR(TAG, "rdpapplist_send_update_applist: appId is too large.");
 			return ERROR_INVALID_DATA;
@@ -369,7 +381,7 @@ static UINT rdpapplist_send_update_applist(RdpAppListServerContext* context, con
 	}
 	if (updateAppList->flags & RDPAPPLIST_FIELD_GROUP)
 	{
-		if (updateAppList->appGroup.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&updateAppList->appGroup))
 		{
 			WLog_ERR(TAG, "rdpapplist_send_update_applist: appGroup is too large.");
 			return ERROR_INVALID_DATA;
@@ -378,7 +390,7 @@ static UINT rdpapplist_send_update_applist(RdpAppListServerContext* context, con
 	}
 	if (updateAppList->flags & RDPAPPLIST_FIELD_EXECPATH)
 	{
-		if (updateAppList->appExecPath.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&updateAppList->appExecPath))
 		{
 			WLog_ERR(TAG, "rdpapplist_send_update_applist: appExecPath is too large.");
 			return ERROR_INVALID_DATA;
@@ -387,7 +399,7 @@ static UINT rdpapplist_send_update_applist(RdpAppListServerContext* context, con
 	}
 	if (updateAppList->flags & RDPAPPLIST_FIELD_WORKINGDIR)
 	{
-		if (updateAppList->appWorkingDir.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&updateAppList->appWorkingDir))
 		{
 			WLog_ERR(TAG, "rdpapplist_send_update_applist: appWorkingDir is too large.");
 			return ERROR_INVALID_DATA;
@@ -396,7 +408,7 @@ static UINT rdpapplist_send_update_applist(RdpAppListServerContext* context, con
 	}
 	if (updateAppList->flags & RDPAPPLIST_FIELD_DESC)
 	{
-		if (updateAppList->appDesc.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&updateAppList->appDesc))
 		{
 			WLog_ERR(TAG, "rdpapplist_send_update_applist: appDesc is too large.");
 			return ERROR_INVALID_DATA;
@@ -410,6 +422,9 @@ static UINT rdpapplist_send_update_applist(RdpAppListServerContext* context, con
 			WLog_ERR(TAG, "rdpapplist_send_update_applist icon flag is set, but appIcon is NULL.");
 			return ERROR_INVALID_DATA;
 		}
+		if ((updateAppList->appIcon->iconBitsLength && !updateAppList->appIcon->iconBits) ||
+		    updateAppList->appIcon->iconBitsLength > UINT32_MAX - RDPAPPLIST_HEADER_SIZE - len - 7 * 4)
+			return ERROR_INVALID_DATA;
 		len += (7 * 4 + updateAppList->appIcon->iconBitsLength);
 	}
 
@@ -473,7 +488,7 @@ static UINT rdpapplist_send_delete_applist(RdpAppListServerContext* context, con
 	UINT32 len = 4; // flags
 	if (deleteAppList->flags & RDPAPPLIST_FIELD_ID)
 	{
-		if (deleteAppList->appId.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&deleteAppList->appId))
 		{
 			WLog_ERR(TAG, " rdpapplist_send_delete_applist: appId is too large.");
 			return ERROR_INVALID_DATA;
@@ -482,7 +497,7 @@ static UINT rdpapplist_send_delete_applist(RdpAppListServerContext* context, con
 	}
 	if (deleteAppList->flags & RDPAPPLIST_FIELD_GROUP)
 	{
-		if (deleteAppList->appGroup.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&deleteAppList->appGroup))
 		{
 			WLog_ERR(TAG, " rdpapplist_send_delete_applist: appGroup is too large.");
 			return ERROR_INVALID_DATA;
@@ -519,7 +534,7 @@ static UINT rdpapplist_send_delete_applist_provider(RdpAppListServerContext* con
 	UINT32 len = 4; // flags.
 	if (deleteAppListProvider->flags & RDPAPPLIST_FIELD_PROVIDER)
 	{
-		if (deleteAppListProvider->appListProviderName.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&deleteAppListProvider->appListProviderName))
 		{
 			WLog_ERR(TAG, " rdpapplist_send_delete_applist: appProviderName is too large.");
 			return ERROR_INVALID_DATA;
@@ -551,7 +566,7 @@ static UINT rdpapplist_send_associate_window_id(RdpAppListServerContext* context
 
 	if (associateWindowId->flags & RDPAPPLIST_FIELD_ID)
 	{
-		if (associateWindowId->appId.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&associateWindowId->appId))
 		{
 			WLog_ERR(TAG, " rdpapplist_send_associate_window_id: appId is too large.");
 			return ERROR_INVALID_DATA;
@@ -560,7 +575,7 @@ static UINT rdpapplist_send_associate_window_id(RdpAppListServerContext* context
 	}
 	if (associateWindowId->flags & RDPAPPLIST_FIELD_GROUP)
 	{
-		if (associateWindowId->appGroup.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&associateWindowId->appGroup))
 		{
 			WLog_ERR(TAG, " rdpapplist_send_associate_window_id: appGroup is too large.");
 			return ERROR_INVALID_DATA;
@@ -569,7 +584,7 @@ static UINT rdpapplist_send_associate_window_id(RdpAppListServerContext* context
 	}
 	if (associateWindowId->flags & RDPAPPLIST_FIELD_EXECPATH)
 	{
-		if (associateWindowId->appExecPath.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&associateWindowId->appExecPath))
 		{
 			WLog_ERR(TAG, "rdpapplist_send_associate_window_id: appExecPath is too large.");
 			return ERROR_INVALID_DATA;
@@ -578,7 +593,7 @@ static UINT rdpapplist_send_associate_window_id(RdpAppListServerContext* context
 	}
 	if (associateWindowId->flags & RDPAPPLIST_FIELD_DESC)
 	{
-		if (associateWindowId->appDesc.length > RDPAPPLIST_MAX_STRING_SIZE)
+		if (!rdpapplist_valid_string(&associateWindowId->appDesc))
 		{
 			WLog_ERR(TAG, "rdpapplist_send_associate_window_id: appDesc is too large.");
 			return ERROR_INVALID_DATA;
