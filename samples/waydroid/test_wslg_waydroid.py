@@ -1,10 +1,11 @@
 # Licensed under the MIT license.
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import wslg_waydroid as launcher
 
@@ -28,12 +29,46 @@ class SocketTests(unittest.TestCase):
 
     def test_probe_checks_connection(self):
         path = Path("/run/user/1000/wayland-0")
-        with patch.object(Path, "is_socket", return_value=True), patch.object(socket, "socket") as sock:
+        with patch.object(Path, "stat", return_value=Mock(st_mode=stat.S_IFSOCK)), patch.object(socket, "socket") as sock:
             client = sock.return_value.__enter__.return_value
             self.assertTrue(launcher.listening(path))
             client.connect.assert_called_once_with(str(path))
             client.connect.side_effect = ConnectionRefusedError
             self.assertFalse(launcher.listening(path))
+
+
+class DisplayTests(unittest.TestCase):
+    shared = Path("/mnt/wslg/runtime-dir")
+    runtime = Path("/run/user/1002")
+
+    def test_private_socket_reports_owner_without_retry(self):
+        display = self.shared / "wayland-0"
+        info = Mock(st_mode=stat.S_IFSOCK | 0o700, st_uid=1000)
+        with patch.object(Path, "stat", return_value=info), \
+                patch.object(launcher.os, "getuid", return_value=1002), \
+                patch.object(launcher, "connect_socket", side_effect=PermissionError) as connect, \
+                patch.object(launcher.time, "sleep") as sleep, \
+                self.assertRaisesRegex(RuntimeError, "Permission denied for UID 1002 .*owner UID 1000, mode 0700"):
+            launcher.wayland_socket(self.runtime, self.shared, str(display))
+        connect.assert_called_once_with(display)
+        sleep.assert_not_called()
+
+    def test_shared_socket_starts_late(self):
+        display = self.shared / "wayland-0"
+        with patch.object(launcher, "connect_socket",
+                          side_effect=[FileNotFoundError, ConnectionRefusedError, None]) as connect, \
+                patch.object(launcher.time, "sleep") as sleep:
+            self.assertEqual(launcher.wayland_socket(self.runtime, self.shared, str(display)),
+                             display.resolve())
+        self.assertEqual(connect.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_report_both_endpoints_after_deadline(self):
+        with patch.object(launcher, "connect_socket",
+                          side_effect=[FileNotFoundError, ConnectionRefusedError]), \
+                patch.object(launcher.time, "monotonic", side_effect=[0, 5]), \
+                self.assertRaisesRegex(RuntimeError, "FileNotFoundError.*ConnectionRefusedError"):
+            launcher.wayland_socket(self.runtime, self.shared, "wayland-0")
 
 
 class WaydroidTests(unittest.TestCase):
@@ -47,7 +82,12 @@ class WaydroidTests(unittest.TestCase):
         self.private.mkdir(mode=0o700)
         self.env = {"XDG_RUNTIME_DIR": str(self.runtime), "WAYLAND_DISPLAY": "wayland-0"}
         self.listeners = set()
-        probe = patch.object(launcher, "listening", side_effect=self.listeners.__contains__)
+
+        def connect(path):
+            if path not in self.listeners:
+                raise FileNotFoundError
+
+        probe = patch.object(launcher, "connect_socket", side_effect=connect)
         probe.start()
         self.addCleanup(probe.stop)
 
@@ -108,7 +148,7 @@ class WaydroidTests(unittest.TestCase):
         self.assertTrue((self.private / "native").samefile(self.share / "PulseServer"))
 
     def test_missing_display_or_audio(self):
-        with self.assertRaisesRegex(RuntimeError, "Wayland"):
+        with patch.object(launcher.time, "monotonic", side_effect=[0, 6]), self.assertRaisesRegex(RuntimeError, "Wayland"):
             self.prepare()
         self.listen(self.shared / "wayland-0")
         with self.assertRaisesRegex(RuntimeError, "PulseAudio"):

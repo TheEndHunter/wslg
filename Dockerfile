@@ -387,7 +387,7 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
 
 RUN grep -q '^#define HAVE_FREERDP_GFXREDIR_H 1' build/config.h && \
     grep -q '^#define HAVE_FREERDP_RDPAPPLIST_H 1' build/config.h && \
-    /usr/bin/meson test -C build --print-errorlogs rdp-teardown
+    /usr/bin/meson test -C build --print-errorlogs rdp-teardown wslgd-socket
 
 RUN /work/debuginfo/strip_debuginfo.sh "weston" "/work/debuginfo/weston.list"
 
