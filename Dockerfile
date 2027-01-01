@@ -262,7 +262,7 @@ ENV CXX=/usr/bin/g++
 
 # Setup DebugInfo folder
 COPY debuginfo /work/debuginfo
-RUN chmod +x /work/debuginfo/*.sh
+RUN sed -i 's/\r$//' /work/debuginfo/*.sh && chmod +x /work/debuginfo/*.sh
 
 FROM toolchain AS mesa-build
 # Build DirectX-Headers
@@ -289,7 +289,9 @@ FROM toolchain AS audio-build
 COPY vendor/pulseaudio /work/vendor/pulseaudio
 WORKDIR /work/vendor/pulseaudio
 COPY patches/pulseaudio/ /work/patches/pulseaudio/
-RUN git apply /work/patches/pulseaudio/000*.patch
+RUN sed -i 's/\r$//' /work/patches/pulseaudio/000*.patch && \
+    git apply /work/patches/pulseaudio/000*.patch && \
+    printf '%s\n' '17.0-25-gc3305' > .tarball-version
 RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE_NODEBUGSTRIP} \
         -Ddatabase=simple \
@@ -558,7 +560,8 @@ RUN . /etc/os-release && test "$ID:${VERSION_ID%%.*}" = azurelinux:4 && \
 
 # Vtest is an opt-in diagnostic service on Azure Linux 4 only.
 COPY --chmod=0755 config/wslg-virgl /usr/libexec/wslg-virgl
-RUN /usr/bin/sh -n /usr/libexec/wslg-virgl && \
+RUN sed -i 's/\r$//' /usr/libexec/wslg-virgl && \
+    /usr/bin/sh -n /usr/libexec/wslg-virgl && \
     test -x /usr/bin/virgl_test_server && \
     grep -aq 'socket-path' /usr/bin/virgl_test_server && \
     grep -aq 'use-egl-surfaceless' /usr/bin/virgl_test_server
