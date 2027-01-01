@@ -15,7 +15,7 @@
                 "Type": "git", 
                 "Git": {
                     "RepositoryUrl": "https://github.com/TheEndHunter/weston-mirror.git",
-                    "CommitHash": "90b82e5627a48bcf3a7061b09036c46a7e173c5d"
+                    "CommitHash": "fff55153c3d916ebe90b13354a7ca853a2ace949"
                 }
             },
             "DevelopmentDependency": false

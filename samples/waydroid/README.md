@@ -112,11 +112,29 @@ Updating the WSLg image leaves that package and Android's renderer unchanged.
 ## Troubleshoot a private Wayland socket
 
 If `--check` reports permission denied, compare `id -u` with the owner in
-`ls -ln /mnt/wslg/runtime-dir/wayland-0`. WSL's per-user symlink can point to
-this same socket. On a trusted machine, an administrator can grant one UID
-access to an owner-only socket for the current WSLg session. Numeric UIDs
-can be shared by multiple distributions. On Ubuntu, install `acl` first if
-`setfacl` is missing.
+`ls -ln /mnt/wslg/runtime-dir/wayland-0`. The per-user symlink can point to
+the same socket. FreeRDP 3 can leave Weston with a private creation mask.
+
+On a trusted machine, the updated system image can grant access to one
+additional UID each time Weston starts. **All processes with that numeric
+UID across WSL distributions can then connect to this display.** Add the
+following key to the existing `[system-distro-env]` section in
+`%USERPROFILE%\.wslgconfig`, using your own value from `id -u`.
+
+```ini
+[system-distro-env]
+WSLG_WAYLAND_UID=1002
+```
+
+Save work in all distributions and run `wsl --shutdown` from PowerShell.
+Start WSL again and retry `--check`. Remove the key and repeat shutdown
+to disable the grant. By default the setting is unset. It accepts one
+decimal UID of at least 1000 and only applies to the default owner-only
+Wayland socket. It leaves existing ACLs, logs and VirGL permissions alone.
+On failure check `grep WSLG_WAYLAND_UID /mnt/wslg/weston.log`.
+
+For a one-session test on an older image, install `acl` on Ubuntu if
+`setfacl` is missing and run the following commands.
 
 ```sh
 sock=/mnt/wslg/runtime-dir/wayland-0
