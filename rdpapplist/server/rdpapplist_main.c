@@ -103,7 +103,7 @@ static UINT rdpapplist_server_receive_pdu(RdpAppListServerContext* context, wStr
 
 	if (end != (beg + header.length))
 	{
-		WLog_ERR(TAG, "Unexpected RDPAPPLIST pdu end: Actual: %d, Expected: %" PRIu32 "", end,
+		WLog_ERR(TAG, "Unexpected RDPAPPLIST pdu end: Actual: %zu, Expected: %zu", end,
 		         (beg + header.length));
 		Stream_SetPosition(s, (beg + header.length));
 	}
