@@ -39,12 +39,15 @@ The WSLg system distro is built using docker build. We essentially start from an
     git clone https://github.com/TheEndHunter/wslg wslg
 ```
 
-2. Clone the vendor sub-projects (FreeRDP, Weston, PulseAudio, Mesa, DirectX-Headers) into `wslg/vendor/`. The Dockerfile (and `build-and-export.sh`) expect the source code to live there. Use the `working` branch for the mirrored projects; `main` tracks upstream.
+2. Clone the vendor sub-projects (FreeRDP, Weston, PulseAudio, Mesa, DirectX-Headers) into `wslg/vendor/`. The Dockerfile (and `build-and-export.sh`) expect the source code to live there. Use the revisions in `cgmanifest.json`. The Weston integration branch retains WSLg RAIL and the RDP audio modules. The PulseAudio patches are applied inside Docker.
 
     ```bash
-    git clone https://github.com/microsoft/FreeRDP-mirror wslg/vendor/FreeRDP -b working
-    git clone https://github.com/microsoft/weston-mirror wslg/vendor/weston -b working
+    git clone https://github.com/TheEndHunter/FreeRDP-mirror wslg/vendor/FreeRDP -b upstream/freerdp-3.35.1
+    git -C wslg/vendor/FreeRDP checkout --detach 99feb58123c83346e5135378928383dd556ade0b
+    git clone https://github.com/TheEndHunter/weston-mirror wslg/vendor/weston -b integration/wslg-freerdp-3
+    git -C wslg/vendor/weston checkout --detach 90fb54171f4347692d955406a14d68fa7dc73492
     git clone https://github.com/microsoft/PulseAudio-mirror wslg/vendor/pulseaudio -b working
+    git -C wslg/vendor/pulseaudio checkout --detach c33051f2296af748ac5cd13e51abfac4d129e4c7
     git clone https://github.com/microsoft/DirectX-Headers.git wslg/vendor/DirectX-Headers-1.0 -b v1.621.0
     git clone https://gitlab.freedesktop.org/mesa/mesa.git wslg/vendor/mesa -b mesa-26.3.3
     ```

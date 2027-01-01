@@ -338,11 +338,11 @@ jobs:
           {
             fetch_component \
               FreeRDP \
-              https://github.com/microsoft/FreeRDP-mirror.git
+              https://github.com/TheEndHunter/FreeRDP-mirror.git
 
             fetch_component \
               weston \
-              https://github.com/microsoft/weston-mirror.git
+              https://github.com/TheEndHunter/weston-mirror.git
 
             # PulseAudio requires release tags and history
             # for its Meson version calculation.

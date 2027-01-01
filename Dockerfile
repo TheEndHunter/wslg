@@ -224,7 +224,7 @@ RUN printf 'WSLg: %s\nArchitecture: %s\nBuilt: %s\nOS: %s\n\n' \
 
 FROM build-env-${AZURE_LINUX_MAJOR} AS toolchain
 ARG SYSTEMDISTRO_DEBUG_BUILD
-ARG FREERDP_VERSION=2
+ARG FREERDP_VERSION=3
 ARG WSLG_ARCH=x86_64
 WORKDIR /work
 #
@@ -288,6 +288,8 @@ FROM toolchain AS audio-build
 # Build PulseAudio
 COPY vendor/pulseaudio /work/vendor/pulseaudio
 WORKDIR /work/vendor/pulseaudio
+COPY patches/pulseaudio/ /work/patches/pulseaudio/
+RUN git apply /work/patches/pulseaudio/000*.patch
 RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE_NODEBUGSTRIP} \
         -Ddatabase=simple \
@@ -308,13 +310,19 @@ RUN cmake -G Ninja \
         -DWITH_DEBUG_ALL=${WITH_DEBUG_FREERDP} \
         -DWITH_ICU=ON \
         -DWITH_SERVER=ON \
-        -DWITH_CHANNEL_GFXREDIR=ON \
-        -DWITH_CHANNEL_RDPAPPLIST=ON \
+        -DWITH_SERVER_CHANNELS=ON \
+        -DCHANNEL_GFXREDIR=ON \
+        -DWITH_FFMPEG=OFF \
+        -DWITH_DSP_FFMPEG=OFF \
+        -DWITH_VIDEO_FFMPEG=OFF \
+        -DWITH_SWSCALE=OFF \
+        -DWITH_KRB5=OFF \
+        -DWITH_MANPAGES=OFF \
         -DWITH_CLIENT=OFF \
         -DWITH_CLIENT_COMMON=OFF \
         -DWITH_CLIENT_CHANNELS=OFF \
         -DWITH_CLIENT_INTERFACE=OFF \
-        -DWITH_LIBSYSTEMD=OFF \
+        -DWITH_SYSTEMD=OFF \
         -DWITH_WAYLAND=OFF \
         -DWITH_X11=OFF \
         -DWITH_PROXY=OFF \
@@ -322,7 +330,18 @@ RUN cmake -G Ninja \
         -DWITH_SAMPLE=OFF && \
     ninja -C build -j8 install
 
-RUN /work/debuginfo/strip_debuginfo.sh "FreeRDP" "/work/debuginfo/FreeRDP${FREERDP_VERSION}.list"
+# Follow the actual installed SONAMEs. A minor release may change file names.
+RUN set -eu; \
+    server="$DESTDIR/usr/lib/libfreerdp-server3.so"; \
+    nm -D --defined-only "$server" > /tmp/server-symbols; \
+    for symbol in gfxredir_server_context_new gfxredir_server_context_free; do \
+        grep -E "[[:space:]]$symbol(@.*)?$" /tmp/server-symbols; \
+    done; \
+    find "$DESTDIR/usr/lib" -type f -name '*.so.*' -printf '/usr/lib/%P\n' > /tmp/freerdp.list; \
+    for bin in winpr-hash winpr-makecert; do \
+        if [ -f "$DESTDIR/usr/bin/$bin" ]; then echo "/usr/bin/$bin" >> /tmp/freerdp.list; fi; \
+    done; \
+    /work/debuginfo/strip_debuginfo.sh "FreeRDP" /tmp/freerdp.list
 
 FROM freerdp-build AS channels-build
 # Build rdpapplist RDP virtual channel plugin
@@ -365,6 +384,10 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         -Dwcap-decode=false \
         -Dtest-junit-xml=false && \
     ninja -C build -j8 install
+
+RUN grep -q '^#define HAVE_FREERDP_GFXREDIR_H 1' build/config.h && \
+    grep -q '^#define HAVE_FREERDP_RDPAPPLIST_H 1' build/config.h && \
+    /usr/bin/meson test -C build --print-errorlogs rdp-teardown
 
 RUN /work/debuginfo/strip_debuginfo.sh "weston" "/work/debuginfo/weston.list"
 
@@ -595,7 +618,7 @@ RUN set -e; \
         set -- /usr/bin/virgl_test_server; \
     fi; \
     for binary in "$@" /usr/lib/libEGL_mesa.so.0 /usr/lib/dri/d3d12_dri.so \
-        /usr/bin/WSLGd /usr/lib/libweston-*/rdp-backend.so \
+        /usr/bin/WSLGd /usr/lib/libfreerdp-server3.so /usr/lib/libweston-*/rdp-backend.so \
         /usr/lib/libweston-*/xwayland.so /usr/lib/libweston-*/gl-renderer.so \
         /usr/lib/weston/rdprail-shell.so /usr/lib/weston/wslgd-notify.so \
         /usr/lib/rdpapplist/librdpapplist-server.so \
