@@ -15,7 +15,7 @@
                 "Type": "git", 
                 "Git": {
                     "RepositoryUrl": "https://github.com/TheEndHunter/weston-mirror.git",
-                    "CommitHash": "fff55153c3d916ebe90b13354a7ca853a2ace949"
+                    "CommitHash": "1fdb4c2734dc01ac187550608e2c3e13752d1dd0"
                 }
             },
             "DevelopmentDependency": false
@@ -25,7 +25,7 @@
                 "Type": "git", 
                 "Git": {
                     "RepositoryUrl": "https://github.com/TheEndHunter/FreeRDP-mirror.git",
-                    "CommitHash": "99feb58123c83346e5135378928383dd556ade0b"
+                    "CommitHash": "49971e1369fa5b8181b832b2ae8f4dbcce5ffb19"
                 }
             },
             "DevelopmentDependency": false
