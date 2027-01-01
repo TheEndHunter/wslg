@@ -72,7 +72,7 @@ static UINT rdpapplist_recv_caps_pdu(wStream* s, RdpAppListServerContext* contex
 static UINT rdpapplist_server_receive_pdu(RdpAppListServerContext* context, wStream* s)
 {
 	UINT error = CHANNEL_RC_OK;
-	size_t beg, end;
+	size_t beg, end, messageEnd;
 	RDPAPPLIST_HEADER header;
 	beg = Stream_GetPosition(s);
 
@@ -81,6 +81,12 @@ static UINT rdpapplist_server_receive_pdu(RdpAppListServerContext* context, wStr
 		WLog_ERR(TAG, "rdpapplist_read_header failed with error %" PRIu32 "!", error);
 		return error;
 	}
+
+	messageEnd = Stream_Length(s);
+	if (header.length < 8 || header.length > messageEnd - beg)
+		return ERROR_INVALID_DATA;
+	/* Limit the decoder to this PDU, not subsequent messages. */
+	Stream_SetLength(s, beg + header.length);
 
 	switch (header.cmdId)
 	{
@@ -100,6 +106,7 @@ static UINT rdpapplist_server_receive_pdu(RdpAppListServerContext* context, wStr
 	}
 
 	end = Stream_GetPosition(s);
+	Stream_SetLength(s, messageEnd);
 
 	if (end != (beg + header.length))
 	{
@@ -137,7 +144,12 @@ static UINT rdpapplist_server_handle_messages(RdpAppListServerContext* context)
 			return ERROR_INTERNAL_ERROR;
 		}
 
-		priv->isReady = *((BOOL*)buffer);
+		if (!buffer || BytesReturned != sizeof(BOOL))
+	{
+		WTSFreeMemory(buffer);
+		return ERROR_INVALID_DATA;
+	}
+	priv->isReady = *((BOOL*)buffer);
 		WTSFreeMemory(buffer);
 	}
 
@@ -289,10 +301,12 @@ static UINT rdpapplist_server_packet_send(RdpAppListServerContext* context, wStr
 		goto out;
 	}
 
-	if (written < Stream_GetPosition(s))
+	if (written != Stream_GetPosition(s))
 	{
 		WLog_WARN(TAG, "Unexpected bytes written: %" PRIu32 "/%" PRIuz "", written,
 		          Stream_GetPosition(s));
+		ret = ERROR_INTERNAL_ERROR;
+		goto out;
 	}
 
 	ret = CHANNEL_RC_OK;
