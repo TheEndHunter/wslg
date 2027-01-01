@@ -4,6 +4,7 @@
 
 import argparse
 from contextlib import contextmanager, ExitStack
+import errno
 import os
 from pathlib import Path
 import re
@@ -16,17 +17,53 @@ import tempfile
 import time
 
 
+def connect_socket(path):
+    if not path.is_absolute():
+        raise OSError(errno.EINVAL, "expected an absolute socket path")
+    if not stat.S_ISSOCK(path.stat().st_mode):
+        raise OSError(errno.ENOTSOCK, "not a socket")
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(0.5)
+        client.connect(str(path))
+
+
 def listening(path):
-    """Ignore regular files, broken links and sockets left by a dead server."""
     try:
-        if path.is_absolute() and path.is_socket():
-            with socket.socket(socket.AF_UNIX) as client:
-                client.settimeout(0.5)
-                client.connect(str(path))
-                return True
+        connect_socket(path)
+        return True
     except OSError:
-        pass
-    return False
+        return False
+
+
+def wayland_socket(runtime, shared, display):
+    """Keep the selected display and retry only a starting WSLg compositor."""
+    paths = tuple(dict.fromkeys((runtime / display, shared / display)))
+    deadline = time.monotonic() + 5
+    while True:
+        failures = []
+        retry = False
+        for path in paths:
+            try:
+                connect_socket(path)
+                return path.resolve()
+            except OSError as exc:
+                detail = exc.strerror or str(exc) or type(exc).__name__
+                if isinstance(exc, PermissionError):
+                    detail = f"Permission denied for UID {os.getuid()}"
+                    try:
+                        info = path.stat()
+                        detail += f" (owner UID {info.st_uid}, mode {stat.S_IMODE(info.st_mode):04o})"
+                    except OSError:
+                        pass
+                elif path == shared / "wayland-0" and isinstance(
+                        exc, (FileNotFoundError, ConnectionRefusedError, TimeoutError)):
+                    retry = True
+                failures.append(f"{path} ({detail})")
+        remaining = deadline - time.monotonic()
+        if not retry or remaining <= 0:
+            raise RuntimeError("Cannot connect to Wayland display. Tried " +
+                               ", ".join(failures) + ". Check WSLg.")
+        time.sleep(min(0.25, remaining))
 
 
 def session_environment(environ, share, private):
@@ -36,14 +73,8 @@ def session_environment(environ, share, private):
     shared = share / "runtime-dir"
     runtime = Path(env.get("XDG_RUNTIME_DIR") or shared)
     display = env.get("WAYLAND_DISPLAY") or "wayland-0"
-    for candidate in (runtime / display, shared / display):
-        if listening(candidate):
-            # Waydroid accepts an absolute display. Preserve the user's XDG
-            # runtime directory for the session bus and other desktop services.
-            env["WAYLAND_DISPLAY"] = str(candidate.resolve())
-            break
-    else:
-        raise RuntimeError(f"Cannot connect to Wayland display {display}. Check WSLg.")
+    # Preserve the user's XDG runtime directory for the session bus.
+    env["WAYLAND_DISPLAY"] = str(wayland_socket(runtime, shared, display))
 
     # Waydroid bind-mounts PULSE_RUNTIME_PATH/native into the container.
     # Prefer an existing native socket, including WSL's systemd projection.

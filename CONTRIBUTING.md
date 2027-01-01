@@ -44,8 +44,8 @@ The WSLg system distro is built using docker build. We essentially start from an
     ```bash
     git clone https://github.com/TheEndHunter/FreeRDP-mirror wslg/vendor/FreeRDP -b upstream/freerdp-3.35.1
     git -C wslg/vendor/FreeRDP checkout --detach 99feb58123c83346e5135378928383dd556ade0b
-    git clone https://github.com/TheEndHunter/weston-mirror wslg/vendor/weston -b integration/wslg-freerdp-3
-    git -C wslg/vendor/weston checkout --detach 90fb54171f4347692d955406a14d68fa7dc73492
+    git clone https://github.com/TheEndHunter/weston-mirror wslg/vendor/weston -b fix/wslg-vsock-credentials
+    git -C wslg/vendor/weston checkout --detach 90b82e5627a48bcf3a7061b09036c46a7e173c5d
     git clone https://github.com/microsoft/PulseAudio-mirror wslg/vendor/pulseaudio -b working
     git -C wslg/vendor/pulseaudio checkout --detach c33051f2296af748ac5cd13e51abfac4d129e4c7
     git clone https://github.com/microsoft/DirectX-Headers.git wslg/vendor/DirectX-Headers-1.0 -b v1.621.0

@@ -140,6 +140,10 @@ class AppTests(unittest.TestCase):
                 launcher.query(self.env, "status")
 
     def test_app_forces_shared_socket_and_keeps_alias_alive(self):
+        def connect(path):
+            if path.name not in ("wayland-0", "PulseServer"):
+                raise FileNotFoundError
+
         def check_env(env, package, setting):
             self.assertEqual(env["WAYLAND_DISPLAY"], "/mnt/wslg/runtime-dir/wayland-0")
             self.assertTrue((Path(env["PULSE_RUNTIME_PATH"]) / "native").is_symlink())
@@ -149,7 +153,7 @@ class AppTests(unittest.TestCase):
         with patch.object(launcher.sys, "argv", ["script", "--app", PACKAGE, "--multi-window", "on"]), \
                 patch.dict(os.environ, {"WAYLAND_DISPLAY": "/nested/wayland-0"}, clear=True), \
                 patch.object(os, "geteuid", return_value=1002), \
-                patch.object(launcher, "listening", side_effect=lambda p: p.name in ("wayland-0", "PulseServer")), \
+                patch.object(launcher, "connect_socket", side_effect=connect), \
                 patch.object(launcher, "app_session", side_effect=check_env):
             self.assertEqual(launcher.main(), 0)
 

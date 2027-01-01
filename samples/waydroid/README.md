@@ -92,7 +92,9 @@ Updating the WSLg image leaves that package and Android's renderer unchanged.
 
 - The launcher tries the selected Wayland display in your runtime directory
   and then under `/mnt/wslg/runtime-dir`. An absolute `WAYLAND_DISPLAY`
-  selects that exact socket.
+  selects that exact socket. It allows five seconds for the default WSLg
+  socket to start accepting connections. Permission errors report the
+  current UID and, when available, socket ownership and mode.
 - Waydroid expects a socket named `native`. The launcher checks the PulseAudio
   runtime directory and WSLg's shared `pulse` directory. If only the WSLg
   `PulseServer` socket is available, it creates a temporary private link for
@@ -106,6 +108,30 @@ Updating the WSLg image leaves that package and Android's renderer unchanged.
 - If Android starts with a black screen, try Waydroid's
   [software rendering instructions](https://docs.waydro.id/faq/get-waydroid-to-work-through-a-vm).
   The launcher does not change Android graphics settings or provide GPU passthrough.
+
+## Troubleshoot a private Wayland socket
+
+If `--check` reports permission denied, compare `id -u` with the owner in
+`ls -ln /mnt/wslg/runtime-dir/wayland-0`. WSL's per-user symlink can point to
+this same socket. On a trusted machine, an administrator can grant one UID
+access to an owner-only socket for the current WSLg session. Numeric UIDs
+can be shared by multiple distributions. On Ubuntu, install `acl` first if
+`setfacl` is missing.
+
+```sh
+sock=/mnt/wslg/runtime-dir/wayland-0
+test -S "$sock" && test ! -L "$sock" && sudo setfacl -m "u:$(id -u):rw" "$sock"
+python3 /mnt/wslg/doc/wslg/waydroid/wslg_waydroid.py --check
+```
+
+Remove this grant with `sudo setfacl -x "u:$(id -u)" "$sock"`. Replacing
+the socket also discards the grant. Leave the runtime directory, lock file
+and private VirGL socket unchanged.
+
+If checks pass but no GUI applications appear, inspect
+`tail -n 30 /mnt/wslg/stderr.log` for repeated RDP client exits and
+`sudo head -n 45 /mnt/wslg/wlog.log` for the initial negotiation failure.
+The socket check does not exercise the Windows RDP client.
 
 ## Verify the integration
 
