@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 #include "ProcessMonitor.h"
 #include "common.h"
+#include "ChildEnvironment.h"
 
 wslgd::ProcessMonitor::ProcessMonitor(const char* userName)
 {
@@ -37,18 +38,8 @@ int wslgd::ProcessMonitor::LaunchProcess(
             THROW_LAST_ERROR_IF(prctl(PR_SET_KEEPCAPS, 1) < 0);
         }
 
-        // Construct a null-terminated environment array.
-        std::vector<const char*> environments;
-        for (char **c = environ; *c; c++) {
-            environments.push_back(*c);
-        }
-        for (auto &s : env) {
-            if (s.size()) {
-                environments.push_back(s.c_str());
-            }
-        }
-
-        environments.push_back(nullptr);
+        // Child-specific settings override inherited values rather than duplicating keys.
+        auto environments = wslgd::BuildChildEnvironment(environ, env);
 
         // Set user settings.
         THROW_LAST_ERROR_IF(setgid(m_user->pw_gid) < 0);

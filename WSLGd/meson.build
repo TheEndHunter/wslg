@@ -23,3 +23,6 @@ executable('WSLGd',
            dependencies: dep_winpr,
            link_args: '-lcap',
            install : true)
+
+child_environment_test = executable('test-child-environment', 'test-child-environment.cpp')
+test('child-environment', child_environment_test)

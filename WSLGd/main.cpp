@@ -24,6 +24,7 @@ constexpr auto c_shareDocsDir = "/usr/share/doc";
 constexpr auto c_shareDocsMount = SHARE_PATH "/doc";
 constexpr auto c_x11RuntimeDir = SHARE_PATH "/.X11-unix";
 constexpr auto c_xdgRuntimeDir = SHARE_PATH "/runtime-dir";
+constexpr auto c_pulseRuntimeDir = "/run/wslg-pulse";
 constexpr auto c_stdErrLogFile = SHARE_PATH "/stderr.log";
 
 constexpr auto c_sharedMemoryMountPoint = "/mnt/shared_memory";
@@ -317,6 +318,18 @@ try {
     THROW_LAST_ERROR_IF(chown(c_xdgRuntimeDir, passwordEntry->pw_uid, passwordEntry->pw_gid) < 0);
     THROW_LAST_ERROR_IF(chmod(c_xdgRuntimeDir, 0777) < 0);
 
+    // D-Bus/PulseAudio need a private XDG directory. Preserve the shared
+    // compositor socket directory for clients in the user distribution.
+    if (mkdir(c_pulseRuntimeDir, 0700) < 0 && errno != EEXIST) {
+        THROW_LAST_ERROR_IF(true);
+    }
+    {
+        wil::unique_fd fd(open(c_pulseRuntimeDir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        THROW_LAST_ERROR_IF(!fd);
+        THROW_LAST_ERROR_IF(fchown(fd.get(), passwordEntry->pw_uid, passwordEntry->pw_gid) < 0);
+        THROW_LAST_ERROR_IF(fchmod(fd.get(), 0700) < 0);
+    }
+
     // Attempt to mount the virtiofs share for shared memory.
     bool isSharedMemoryMounted = false; 
     auto sharedMemoryObDirectoryPath = getenv(c_sharedMemoryObDirectoryPathEnv);
@@ -445,7 +458,7 @@ try {
                 std::move(serviceIdEnvString),
                 "WSLGD_NOTIFY_SOCKET=" WESTON_NOTIFY_SOCKET,
                 "WESTON_DISABLE_ABSTRACT_FD=1",
-                getenv("WLOG_APPENDER") ? : "", "WLOG_APPENDER=file",
+                getenv("WLOG_APPENDER") ? "" : "WLOG_APPENDER=file",
                 getenv("WLOG_FILEAPPENDER_OUTPUT_FILE_NAME") ? "" : "WLOG_FILEAPPENDER_OUTPUT_FILE_NAME=wlog.log",
                 getenv("WLOG_FILEAPPENDER_OUTPUT_FILE_PATH") ? "" : "WLOG_FILEAPPENDER_OUTPUT_FILE_PATH=" SHARE_PATH
             }
@@ -549,7 +562,7 @@ try {
         "/usr/bin/sh",
         "-c",
         std::move(pulseaudioLaunchArgs)
-    });
+    }, {}, {std::string("XDG_RUNTIME_DIR=") + c_pulseRuntimeDir});
 
     // Launch as the wslg user. Keep the experimental server off by default.
     constexpr auto virgl = "/usr/libexec/wslg-virgl";
