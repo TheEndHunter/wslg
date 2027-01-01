@@ -21,6 +21,9 @@ to Waydroid. You can run it from a checkout without rebuilding WSLg.
    sudo waydroid init
    sudo systemctl start waydroid-container
    ```
+4. Install Weston in the user distribution for the default windowed launch
+   (`sudo apt install weston` on Ubuntu). Use `--direct` if you prefer to run
+   without a nested compositor.
 
 ## Start Android
 
@@ -54,10 +57,12 @@ displays so Waydroid can mount the new sockets.
   runtime directory and WSLg's shared `pulse` directory. If only the WSLg
   `PulseServer` socket is available, it creates a temporary private link for
   this session. Existing sockets and shell profiles stay untouched.
-- If the direct display fails, install Weston in the user distribution
-  (`sudo apt install weston` on Ubuntu) and run the launcher with `--nested`.
-  This starts a separate Weston window for Waydroid and closes it when the
-  launcher exits.
+- Windowed mode is the default. `--nested` still selects it explicitly.
+  For a larger window, pass `--size 1280x720`. The Weston panel can reduce
+  the usable Android height. The launcher closes its Weston when it exits.
+- `--direct` passes the selected Wayland display straight to Waydroid.
+  The full Android UI can cover the Windows desktop. A missing Weston will
+  cause an error in windowed mode rather than switching displays.
 - If Android starts with a black screen, try Waydroid's
   [software rendering instructions](https://docs.waydro.id/faq/get-waydroid-to-work-through-a-vm).
   The launcher does not change Android graphics settings or provide GPU passthrough.
@@ -87,7 +92,8 @@ WSLG_VIRGL_ADAPTER=NVIDIA
 ```
 
 Save work in all distributions before running `wsl --shutdown` in PowerShell.
-Reopen Ubuntu as UID 1000. Stop any manually started Ubuntu test server so a
+For the Linux-only `--check-virgl` probe, use the socket owner's UID (1000).
+The Android benchmark below also works from a different login UID. Stop any manually started Ubuntu test server so a
 client ignoring the socket override cannot give a false positive. Use Mesa
 with virpipe and VTEST_SOCKET_NAME support, and install mesa-utils.
 
@@ -107,3 +113,64 @@ This checks Linux OpenGL ES forwarding only. It leaves Waydroid unchanged.
 Android still needs a compatible EGL/virpipe driver, buffer allocation and
 presentation support, and controlled access to the socket. The GBM gralloc
 setting alone cannot provide those on a DXG-only machine.
+
+## Experimental Android frame bridge
+
+Keep the working Android desktop configuration. On a VGEM system with
+memfd-backed buffers, use the software rendering setup linked above if
+needed. The desktop can report ANGLE on SwiftShader even when the separate
+Virpipe worker reports a hardware renderer. Direct EGL import of these
+buffers has not been demonstrated.
+
+Run from a trusted checkout on a private WSL development machine. The
+benchmark compiles a small program as your regular user, then runs
+`frame_bridge.py` with sudo to attach two temporary processes to Waydroid.
+Review the checkout before granting sudo. Do not grant passwordless access
+to the helper. Both processes run as Android system UID/GID 1000, which
+has elevated privileges inside Android. The launcher itself runs as the
+logged-in WSL user.
+
+With Android already booted, run these commands from a second terminal
+in the checkout. No WSLg rebuild or Waydroid restart is needed.
+
+```sh
+sudo apt install build-essential
+waydroid status
+python3 samples/waydroid/wslg_waydroid.py --benchmark 120 --renderer virpipe
+python3 samples/waydroid/wslg_waydroid.py --benchmark 120 --renderer swiftshader
+```
+
+| Benchmark selection | Behaviour |
+| --- | --- |
+| `virpipe` | Require Android Mesa virpipe and a VirGL/D3D12 hardware renderer. |
+| `swiftshader` | Use system EGL and require a SwiftShader renderer. Never open vtest. |
+| `auto` (default) | Try SwiftShader if vtest is missing or Virpipe cannot initialise before readback. Unsafe permissions, bad frames and queue failures stop the run. |
+
+Only the Virpipe worker inherits the pinned WSLg vtest socket descriptor.
+The helper checks both the directory and socket for service UID 1000 and
+mode 0700. It does not mount the socket in Android, change permissions,
+or modify properties, images or container configuration. No benchmark
+renderer selection applies to applications or SurfaceFlinger.
+
+The producer draws changing quadrants into a 1024×608 framebuffer. It
+reads RGBA pixels back, verifies them and sends them over a pipe. The
+second process loads system EGL separately, copies the rows into a locked
+Android native window with the correct stride and orientation, posts the
+buffer and reads it back from a private ImageReader. It acknowledges each
+frame only after checking every pixel. A single outstanding frame bounds
+memory usage.
+
+Choose 1–600 measured frames. One extra warm-up frame is excluded. Require
+both `PASS render` and `PASS queue` with the requested count. FPS and mean
+and p95 latency include readback, verification, IPC and queue processing.
+CPU time covers each worker separately and excludes the host VirGL server.
+This offscreen workload does not measure application FPS, RDP presentation
+or input latency. Each attempt has a two-minute worker timeout.
+
+The bridge expects matching 64-bit Linux and Android userspace, LXC with
+`/var/lib/waydroid/lxc/waydroid`, a recent WSL kernel with executable memfds
+and the Android 64-bit library layout used by Waydroid. The native entry
+points cover x86_64 and AArch64. The bundled VirGL server currently targets
+Azure Linux 4 on x86_64. AArch64 needs separate device validation.
+The local tests use desktop Mesa EGL and a simulated queue with padded rows
+and injected corruption. They require no sudo or running Android session.
