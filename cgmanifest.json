@@ -25,7 +25,7 @@
                 "Type": "git", 
                 "Git": {
                     "RepositoryUrl": "https://github.com/TheEndHunter/FreeRDP-mirror.git",
-                    "CommitHash": "da5e01964ca59ad8bef803c31797c6e3ad4e0afe"
+                    "CommitHash": "e66a039c98136534b4f6e0582d24e7a7ac7f5fb5"
                 }
             },
             "DevelopmentDependency": false
