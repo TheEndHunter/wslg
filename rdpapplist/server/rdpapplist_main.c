@@ -636,6 +636,9 @@ static UINT rdpapplist_server_open(RdpAppListServerContext* context)
 	PULONG pSessionId = NULL;
 	void* buffer;
 	buffer = NULL;
+	if (priv->rdpapplist_channel || priv->thread)
+		return ERROR_ALREADY_EXISTS;
+	priv->isReady = FALSE;
 	priv->SessionId = WTS_CURRENT_SESSION;
 
 	if (WTSQuerySessionInformationA(context->vcm, WTS_CURRENT_SESSION, WTSSessionId,
@@ -646,6 +649,12 @@ static UINT rdpapplist_server_open(RdpAppListServerContext* context)
 		goto out_close;
 	}
 
+	if (!pSessionId || BytesReturned != sizeof(ULONG))
+	{
+		WTSFreeMemory(pSessionId);
+		rc = ERROR_INVALID_DATA;
+		goto out_close;
+	}
 	priv->SessionId = (DWORD)*pSessionId;
 	WTSFreeMemory(pSessionId);
 	priv->rdpapplist_channel = (HANDLE)WTSVirtualChannelOpenEx(priv->SessionId, RDPAPPLIST_DVC_CHANNEL_NAME,
@@ -661,7 +670,7 @@ static UINT rdpapplist_server_open(RdpAppListServerContext* context)
 	/* Query for channel event handle */
 	if (!WTSVirtualChannelQuery(priv->rdpapplist_channel, WTSVirtualEventHandle, &buffer,
 	                            &BytesReturned) ||
-	    (BytesReturned != sizeof(HANDLE)))
+	    (!buffer || BytesReturned != sizeof(HANDLE)))
 	{
 		WLog_ERR(TAG,
 		         "WTSVirtualChannelQuery failed "
@@ -684,23 +693,27 @@ static UINT rdpapplist_server_open(RdpAppListServerContext* context)
 		{
 			WLog_ERR(TAG, "CreateEvent failed!");
 			rc = ERROR_INTERNAL_ERROR;
+			goto out_close;
 		}
 
 		if (!(priv->thread =
 		          CreateThread(NULL, 0, rdpapplist_server_thread_func, (void*)context, 0, NULL)))
 		{
-			WLog_ERR(TAG, "CreateEvent failed!");
+			WLog_ERR(TAG, "CreateThread failed!");
 			CloseHandle(priv->stopEvent);
 			priv->stopEvent = NULL;
 			rc = ERROR_INTERNAL_ERROR;
+			goto out_close;
 		}
 	}
 
 	return CHANNEL_RC_OK;
 out_close:
-	WTSVirtualChannelClose(priv->rdpapplist_channel);
+	if (priv->rdpapplist_channel)
+		WTSVirtualChannelClose(priv->rdpapplist_channel);
 	priv->rdpapplist_channel = NULL;
 	priv->channelEvent = NULL;
+	priv->isReady = FALSE;
 	return rc;
 }
 
@@ -737,6 +750,8 @@ static UINT rdpapplist_server_close(RdpAppListServerContext* context)
 		priv->rdpapplist_channel = NULL;
 	}
 
+	priv->channelEvent = NULL;
+	priv->isReady = FALSE;
 	return error;
 }
 
