@@ -48,6 +48,46 @@ In another terminal, use `waydroid status` to check the session and
 `waydroid session stop` to end it. Stop an existing session before switching
 displays so Waydroid can mount the new sockets.
 
+## Open individual Android apps on the Windows desktop
+
+Use this mode to keep Windows accessible without a nested desktop. It targets
+`/mnt/wslg/runtime-dir/wayland-0` directly. Save Android work and run
+`waydroid session stop` first if you already have a session. For first use,
+enable Waydroid's persistent multi-window mode and request Settings.
+
+```sh
+launcher=/mnt/wslg/doc/wslg/waydroid/wslg_waydroid.py
+python3 "$launcher" --multi-window on --app com.android.settings
+```
+
+From a checkout, use `launcher=samples/waydroid/wslg_waydroid.py` instead.
+The first command boots a temporary background session, verifies the setting,
+then restarts Android so the hardware composer can read it. Leave the terminal
+that owns the session open. In another terminal, check `waydroid status` and
+use a package name from `waydroid app list` for subsequent launches.
+
+```sh
+python3 /mnt/wslg/doc/wslg/waydroid/wslg_waydroid.py --app com.android.settings
+```
+
+An app request can reuse your existing direct session. The launcher refuses
+to change the mode of a running session or switch away from nested Weston.
+Check that a separate window appears, receives keyboard and pointer input,
+and plays audio. A successful launch request alone cannot verify presentation.
+
+To restore the single Android desktop, save work, stop the session and run
+these commands from the original terminal.
+
+```sh
+python3 "$launcher" --multi-window off
+python3 "$launcher" --nested
+```
+
+The [companion Waydroid host changes](https://github.com/TheEndHunter/waydroid/pull/1)
+add automatic WSLg socket discovery and skip VGEM during automatic graphics
+selection on DXG hosts. Install those tools separately in the user distribution.
+Updating the WSLg image leaves that package and Android's renderer unchanged.
+
 ## Display and sound
 
 - The launcher tries the selected Wayland display in your runtime directory
