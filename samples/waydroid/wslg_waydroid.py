@@ -81,15 +81,19 @@ def child(command, env):
                 process.wait()
 
 
-def launch(env, private, nested):
+def launch(env, private, nested, size=None):
     with ExitStack() as stack:
         if nested:
             # WAYLAND_DISPLAY selects Weston's Wayland backend. Keep its
             # socket separate from the absolute path of the parent display.
             display = private / "wayland-0"
-            weston = stack.enter_context(child(
-                ["weston", "--no-config", "--socket=wayland-0", "--idle-time=0"],
-                dict(env, XDG_RUNTIME_DIR=str(private))))
+            command = ["weston", "--no-config", "--socket=wayland-0", "--idle-time=0"]
+            if size:
+                command.extend([f"--width={size[0]}", f"--height={size[1]}"])
+            try:
+                weston = stack.enter_context(child(command, dict(env, XDG_RUNTIME_DIR=str(private))))
+            except FileNotFoundError as exc:
+                raise RuntimeError("Install weston for windowed mode or use --direct.") from exc
             deadline = time.monotonic() + 10
             while not listening(display):
                 if weston.poll() is not None or time.monotonic() >= deadline:
@@ -143,19 +147,44 @@ def check_virgl(directory):
     raise RuntimeError(f"No hardware VirGL/D3D12 GLES renderer reported via {endpoint}.")
 
 
-def main():
+def window_size(value):
+    width, _, height = value.partition("x")
+    if (not width.isdecimal() or not height.isdecimal()
+            or not all(1 <= int(x) <= 8192 for x in (width, height))):
+        raise argparse.ArgumentTypeError("use WIDTHxHEIGHT with dimensions from 1 to 8192")
+    return int(width), int(height)
+
+
+def options(argv):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nested", action="store_true",
-                        help="run Waydroid in a separate Weston window")
-    parser.add_argument("--check", action="store_true",
-                        help="check host sockets, binderfs and memfd without starting Android")
-    parser.add_argument("--check-virgl", action="store_true",
-                        help="test WSLg GPU forwarding without starting Android")
-    args = parser.parse_args()
-    if args.check_virgl and (args.check or args.nested):
-        parser.error("run --check-virgl separately")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--nested", action="store_true", help="use nested Weston (default)")
+    mode.add_argument("--direct", action="store_true", help="use WSLg directly (may fill the desktop)")
+    mode.add_argument("--check", action="store_true", help="check sockets, binderfs and memfd")
+    mode.add_argument("--check-virgl", action="store_true", help="check Linux host GPU forwarding")
+    mode.add_argument("--benchmark", type=int, metavar="FRAMES",
+                      help="test 1 to 600 frames in a running Android container (uses sudo)")
+    parser.add_argument("--size", type=window_size, help="nested Weston output, e.g. 1280x720")
+    parser.add_argument("--renderer", choices=("auto", "virpipe", "swiftshader"),
+                        help="benchmark renderer only (default auto)")
+    args = parser.parse_args(argv)
+    if args.size and (args.direct or args.check or args.check_virgl or args.benchmark is not None):
+        parser.error("--size requires windowed launch")
+    if args.renderer and args.benchmark is None:
+        parser.error("--renderer requires --benchmark")
+    if args.benchmark is not None and not 1 <= args.benchmark <= 600:
+        parser.error("--benchmark requires 1 to 600 frames")
+    return args
+
+
+def main():
+    args = options(sys.argv[1:])
     if os.geteuid() == 0:
-        parser.error("run as your normal WSL user without sudo")
+        raise RuntimeError("run as your normal WSL user without sudo")
+
+    if args.benchmark is not None:
+        from frame_bridge import benchmark
+        return benchmark(args.renderer or "auto", args.benchmark)
 
     if args.check_virgl:
         return check_virgl(Path("/mnt/wslg/virgl"))
@@ -171,7 +200,7 @@ def main():
             os.close(os.memfd_create("wslg-waydroid"))
             print("binderfs and memfd are available")
             return 0
-        return launch(env, private, args.nested)
+        return launch(env, private, not args.direct, args.size)
 
 
 def shutdown(signum, frame):
