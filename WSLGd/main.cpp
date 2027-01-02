@@ -4,6 +4,8 @@
 #include "common.h"
 #include "ProcessMonitor.h"
 #include "FontMonitor.h"
+#include "RdpLaunch.h"
+#include <fstream>
 
 #define CONFIG_FILE ".wslgconfig"
 #define MSRDC_EXE "msrdc.exe"
@@ -14,7 +16,6 @@
 #define USER_DISTRO_ICON_PATH USER_DISTRO_MOUNT_PATH DEFAULT_ICON_PATH
 #define MAX_RESERVED_PORT 1024
 
-constexpr auto c_serviceIdTemplate = "%08X-FACB-11E6-BD58-64006A7986D3";
 constexpr auto c_userName = "wslg";
 
 constexpr auto c_dbusDir = "/var/run/dbus";
@@ -82,22 +83,9 @@ bool IsNumeric(char *str)
     return *p == 0;
 }
 
-std::string ToServiceId(unsigned int port)
-{
-    int size;
-    THROW_LAST_ERROR_IF((size = snprintf(nullptr, 0, c_serviceIdTemplate, port)) < 0);
-
-    std::string serviceId(size + 1, '\0');
-    THROW_LAST_ERROR_IF(snprintf(&serviceId[0], serviceId.size(), c_serviceIdTemplate, port) < 0);
-
-    return serviceId;
-}
-
 std::string TranslateWindowsPath(const char * Path)
 {
-    std::string commandLine = "/usr/bin/wslpath -a \"";
-    commandLine += Path;
-    commandLine += "\"";
+    std::string commandLine = "/usr/bin/wslpath -a " + wslgd::ShellQuote(Path);
     std::array<char, 128> buffer;
     std::string result;
     std::unique_ptr<FILE, decltype(&pclose)> pipe(popen(commandLine.c_str(), "r"), pclose);
@@ -107,11 +95,11 @@ std::string TranslateWindowsPath(const char * Path)
         result += buffer.data();
     }
     /* trim '\n' from wslpath output */
-    while (result.back() == '\n') {
+    while (!result.empty() && (result.back() == '\n' || result.back() == '\r')) {
         result.pop_back();
     }
 
-    THROW_ERRNO_IF(EINVAL, pclose(pipe.release()) != 0);
+    THROW_ERRNO_IF(EINVAL, pclose(pipe.release()) != 0 || result.empty());
 
     return result;
 }
@@ -333,7 +321,8 @@ try {
     // Attempt to mount the virtiofs share for shared memory.
     bool isSharedMemoryMounted = false; 
     auto sharedMemoryObDirectoryPath = getenv(c_sharedMemoryObDirectoryPathEnv);
-    if (sharedMemoryObDirectoryPath) {
+    if (sharedMemoryObDirectoryPath && *sharedMemoryObDirectoryPath &&
+        !GetEnvBool("WSLG_DISABLE_SHARED_MEMORY", false)) {
         std::filesystem::create_directories(c_sharedMemoryMountPoint);
         if (mount("wslg", c_sharedMemoryMountPoint, "virtiofs", 0, "dax") < 0) {
             LOG_ERROR("Failed to mount wslg shared memory %s.", strerror(errno));
@@ -342,7 +331,17 @@ try {
             isSharedMemoryMounted = true;
         }
     } else {
-        LOG_ERROR("shared memory ob directory path is not set.");
+        LOG_ERROR("RDP shared memory disabled or host object path missing; using non-shared-memory graphics.");
+    }
+
+    // Linux 7.x can isolate AF_VSOCK by network namespace. The host
+    // Hyper-V transport requires global mode; do not change namespace policy.
+    std::ifstream vsockModeFile("/proc/sys/net/vsock/ns_mode");
+    std::string vsockMode;
+    if (vsockModeFile >> vsockMode) {
+        LOG_INFO("AF_VSOCK namespace mode: %s", vsockMode.c_str());
+        if (vsockMode != "global")
+            LOG_ERROR("Host RDP connections require a global AF_VSOCK namespace");
     }
 
     // Create a listening vsock in the reserved port range to be used for the RDP connection.
@@ -352,21 +351,20 @@ try {
     socklen_t addressSize = sizeof(address);
     wil::unique_fd socketFd{socket(AF_VSOCK, SOCK_STREAM, 0)};
     THROW_LAST_ERROR_IF(!socketFd);
-    for (unsigned int port = 1; port < MAX_RESERVED_PORT; port += 1) {
-        address.svm_port = port;
-        if (bind(socketFd.get(), reinterpret_cast<const sockaddr*>(&address), addressSize) == 0) {
-            break;
-        }
-
+    const auto port = wslgd::SelectReservedPort(MAX_RESERVED_PORT, [&](unsigned int candidate) {
+        address.svm_port = candidate;
+        if (bind(socketFd.get(), reinterpret_cast<const sockaddr*>(&address), addressSize) == 0)
+            return true;
         THROW_LAST_ERROR_IF(errno != EADDRINUSE);
-    }
+        return false;
+    });
 
-    THROW_ERRNO_IF(EINVAL, (address.svm_port == MAX_RESERVED_PORT));
+    THROW_ERRNO_IF(EADDRINUSE, port == 0);
     THROW_LAST_ERROR_IF(listen(socketFd.get(), 1) < 0);
     std::string socketEnvString("USE_VSOCK=");
     socketEnvString += std::to_string(socketFd.get());
     std::string serviceIdEnvString("WSLG_SERVICE_ID=");
-    serviceIdEnvString += ToServiceId(address.svm_port);
+    serviceIdEnvString += wslgd::ToServiceId(port);
 
     struct rlimit limit;
     THROW_LAST_ERROR_IF(getrlimit(RLIMIT_NOFILE, &limit) < 0);
@@ -473,16 +471,6 @@ try {
         fontMonitor.Start(); 
 
     // Launch the mstsc/msrdc client.
-    std::string remote("/v:");
-    remote += vmId;
-    std::string serviceId("/hvsocketserviceid:");
-    serviceId += ToServiceId(address.svm_port);
-    std::string sharedMemoryObPath("");
-    if (isSharedMemoryMounted) {
-        sharedMemoryObPath += "/wslgsharedmemorypath:";
-        sharedMemoryObPath += sharedMemoryObDirectoryPath;
-    }
-
     std::filesystem::path rdpClientExePath;
     bool isUseMstsc = GetEnvBool("WSLG_USE_MSTSC", false);
     if (!isUseMstsc && !wslInstallPath.empty()) {
@@ -512,18 +500,15 @@ try {
     else 
         rdpFilePathArg += c_rdpRailFile;
 
-    monitor.LaunchProcess(std::vector<std::string>{
-        "/init",
-        std::move(rdpClientExePath),
-        basename(rdpClientExePath.c_str()),
-        "/wslg", // set wslg option first so following parameters are parsed in context of wslg.
-        "/silent", // then set silent option before anything-else.
-        std::move(remote),
-        std::move(serviceId),
-        std::move(wslDvcPlugin),
-        std::move(sharedMemoryObPath),
-        std::move(rdpFilePathArg)
-    });
+    LOG_INFO("RDP transport: client=%s port=%u shared-memory=%s shell=%s",
+        rdpClientExePath.filename().c_str(), port,
+        isSharedMemoryMounted ? "enabled" : "disabled",
+        westonShellName.c_str());
+    monitor.LaunchProcess(wslgd::RdpClientArgs(
+        rdpClientExePath.string(), rdpClientExePath.filename().string(),
+        vmId, port, wslDvcPlugin,
+        isSharedMemoryMounted ? sharedMemoryObDirectoryPath : "",
+        rdpFilePathArg));
 
     // Launch the system dbus daemon.
     monitor.LaunchProcess(std::vector<std::string>{

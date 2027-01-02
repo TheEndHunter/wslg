@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 #pragma once
+#include "AppListFraming.h"
 
 //
 // RDP APPLIST protocol header.
@@ -126,7 +127,7 @@ typedef struct _RDPAPPLIST_ASSOCIATE_WINDOW_ID
 // ReadUINT16(dest, source, remaining)
 #define ReadUINT16(o, p, r)    \
     if (r >= sizeof(UINT16)) { \
-        o = (*(UINT16*)(p));   \
+        memcpy(&(o), (p), sizeof(UINT16)); \
         (p) += sizeof(UINT16); \
         (r) -= sizeof(UINT16); \
     } else {                   \
@@ -137,7 +138,7 @@ typedef struct _RDPAPPLIST_ASSOCIATE_WINDOW_ID
 // ReadUINT32(dest, source, remaining)
 #define ReadUINT32(o, p, r)    \
     if (r >= sizeof(UINT32)) { \
-        o = (*(UINT32*)(p));   \
+        memcpy(&(o), (p), sizeof(UINT32)); \
         (p) += sizeof(UINT32); \
         (r) -= sizeof(UINT32); \
     } else {                   \
@@ -159,7 +160,7 @@ typedef struct _RDPAPPLIST_ASSOCIATE_WINDOW_ID
 // ReadSTRING(dest, source, RemainingSource, required)
 #define ReadSTRING(o, p, r, required) \
     ReadUINT16(o ## Length, p, r); \
-    if (o ## Length + sizeof(WCHAR) > sizeof(o)) { \
+    if (!wslg::ValidUtf16ByteLength(o ## Length, sizeof(o))) { \
         DebugPrint(L"Failed to read " LSTR(#o) L"\n"); \
         goto Error_Read; \
     } if (o ## Length) { \

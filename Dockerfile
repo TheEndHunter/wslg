@@ -405,7 +405,7 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE} && \
     ninja -C build -j8 install
 
-RUN /usr/bin/meson test -C build --print-errorlogs child-environment
+RUN /usr/bin/meson test -C build --print-errorlogs child-environment rdp-launch
 
 RUN /work/debuginfo/strip_debuginfo.sh "WSLGd" "/work/debuginfo/WSLGd.list"
 
