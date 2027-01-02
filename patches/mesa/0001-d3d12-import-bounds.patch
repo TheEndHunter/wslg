@@ -1,0 +1,25 @@
+--- a/src/gallium/drivers/d3d12/d3d12_resource.cpp
++++ b/src/gallium/drivers/d3d12/d3d12_resource.cpp
+@@ -694,8 +694,11 @@
+       footprint->Depth = incoming_res_desc.DepthOrArraySize;
+    }
+ 
+-   if (footprint->Width > UINT32_MAX ||
++   /* Validate full dimensions before narrowing to the Gallium fields.
++    * The footprint Width is already UINT. */
++   if (incoming_res_desc.Width > UINT32_MAX ||
++       incoming_res_desc.Height > UINT16_MAX ||
+        footprint->Height > UINT16_MAX) {
+       debug_printf("d3d12: Importing resource too large\n");
+       goto invalid;
+    }
+@@ -835,7 +838,9 @@
+    res->first_plane = &res->base.b;
+ 
+    if (!res->bo) {
+       res->bo = d3d12_bo_wrap_res(screen, d3d12_res, d3d12_permanently_resident);
++      if (!res->bo)
++         goto invalid;
+    }
+    init_valid_range(res);
+ 

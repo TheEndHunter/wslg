@@ -276,6 +276,9 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
 # Mesa uses its hash-pinned wayland-protocols wrap on older build hosts.
 COPY vendor/mesa /work/vendor/mesa
 WORKDIR /work/vendor/mesa
+COPY patches/mesa/ /work/patches/mesa/
+RUN git apply --check /work/patches/mesa/0001-d3d12-import-bounds.patch && \
+    git apply /work/patches/mesa/0001-d3d12-import-bounds.patch
 RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE_NODEBUGSTRIP} \
         -Dgallium-drivers=softpipe,d3d12 \
@@ -304,6 +307,12 @@ FROM toolchain AS freerdp-build
 # Build FreeRDP
 COPY vendor/FreeRDP /work/vendor/FreeRDP
 WORKDIR /work/vendor/FreeRDP
+# Run the portable resource-extent regression without building all FreeRDP tests.
+RUN printf '%s\n' 'int TestGfxRedirValidation(int, char **);' \
+    'int main(void) { return TestGfxRedirValidation(0, 0); }' > /tmp/gfxredir-test-main.c && \
+    cc -std=c11 -Wall -Wextra -Werror \
+      channels/gfxredir/server/test/TestGfxRedirValidation.c /tmp/gfxredir-test-main.c \
+      -o /tmp/gfxredir-validation && /tmp/gfxredir-validation
 RUN cmake -G Ninja \
         -B build \
         -DCMAKE_INSTALL_PREFIX=${PREFIX} \
