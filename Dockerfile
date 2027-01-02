@@ -649,7 +649,8 @@ RUN set -e; \
         /usr/lib/rdpapplist/librdpapplist-server.so \
         /usr/lib/pulseaudio/modules/module-rdp-sink.so \
         /usr/lib/pulseaudio/modules/module-rdp-source.so; do \
-        deps=$(ldd "$binary"); \
+        test -f "$binary" || { echo "Missing runtime artifact: $binary" >&2; exit 1; }; \
+        deps=$(ldd "$binary" 2>&1) || { echo "$binary: $deps" >&2; exit 1; }; \
         if echo "$deps" | grep -q 'not found'; then \
             echo "$binary: $deps" >&2; exit 1; \
         fi; \
