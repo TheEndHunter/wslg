@@ -6,6 +6,8 @@
 #include "FontMonitor.h"
 #include "RdpLaunch.h"
 #include <fstream>
+#include <chrono>
+#include <poll.h>
 
 #define CONFIG_FILE ".wslgconfig"
 #define MSRDC_EXE "msrdc.exe"
@@ -136,6 +138,20 @@ std::string GetVmId()
 
     THROW_ERRNO_IF(EINVAL, pclose(pipe.release()) != 0);
 
+    // wslinfo normally emits a bare GUID; tolerate surrounding whitespace.
+    const auto first = result.find_first_not_of(" \t\r\n");
+    THROW_ERRNO_IF(EINVAL, first == std::string::npos);
+    result = result.substr(first, result.find_last_not_of(" \t\r\n") - first + 1);
+    if (result.size() == 38 && result.front() == '{' && result.back() == '}')
+        result = result.substr(1, 36);
+    THROW_ERRNO_IF(EINVAL, result.size() != 36);
+    for (size_t i = 0; i < result.size(); ++i) {
+        const bool separator = i == 8 || i == 13 || i == 18 || i == 23;
+        const char ch = result[i];
+        const bool hex = (ch >= '0' && ch <= '9') ||
+                         (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+        THROW_ERRNO_IF(EINVAL, separator ? ch != '-' : !hex);
+    }
     return result;
 }
 
@@ -188,7 +204,7 @@ int SetupReadyNotify(const char *socket_path)
     size = offsetof(struct sockaddr_un, sun_path) + name_size;
     unlink(addr.sun_path);
 
-    wil::unique_fd socketFd{socket(PF_LOCAL, SOCK_SEQPACKET, 0)};
+    wil::unique_fd socketFd{socket(PF_LOCAL, SOCK_SEQPACKET | SOCK_CLOEXEC, 0)};
     THROW_LAST_ERROR_IF(!socketFd);
 
     THROW_LAST_ERROR_IF(bind(socketFd.get(), reinterpret_cast<const sockaddr*>(&addr), size) < 0);
@@ -199,9 +215,30 @@ int SetupReadyNotify(const char *socket_path)
 
 void WaitForReadyNotify(int notifyFd)
 {
-    // wait under client connects */
-    wil::unique_fd fd(accept(notifyFd, 0, 0));
-    THROW_LAST_ERROR_IF(!fd);
+    // Bound startup without extending the deadline on interrupted polls.
+    using clock = std::chrono::steady_clock;
+    const auto deadline = clock::now() + std::chrono::seconds(120);
+    for (;;) {
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - clock::now()).count();
+        if (remaining <= 0) {
+            LOG_ERROR("Timed out waiting for Weston readiness");
+            THROW_ERRNO_IF(ETIMEDOUT, true);
+        }
+        pollfd event{notifyFd, POLLIN, 0};
+        const int ready = poll(&event, 1, static_cast<int>(remaining));
+        if (ready < 0 && errno == EINTR)
+            continue;
+        THROW_LAST_ERROR_IF(ready < 0);
+        if (ready == 0)
+            continue;
+        THROW_ERRNO_IF(EIO, !(event.revents & POLLIN));
+        wil::unique_fd fd(accept4(notifyFd, nullptr, nullptr, SOCK_CLOEXEC));
+        if (!fd && errno == EINTR)
+            continue;
+        THROW_LAST_ERROR_IF(!fd);
+        return;
+    }
 }
 
 int main(int Argc, char *Argv[])
@@ -463,8 +500,11 @@ try {
         );
 
     // Wait weston to be ready before starting RDP client, pulseaudio server.
-    WaitForReadyNotify(notifyFd.get());
-    unlink(WESTON_NOTIFY_SOCKET);
+    {
+        auto cleanup = wil::scope_exit([]() { unlink(WESTON_NOTIFY_SOCKET); });
+        WaitForReadyNotify(notifyFd.get());
+    }
+    notifyFd.reset();
 
     // Start font monitoring if user distro's X11 fonts to be shared with system distro.
     if (GetEnvBool("WSLG_USE_USER_DISTRO_XFONTS", true))
