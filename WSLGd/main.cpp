@@ -386,7 +386,7 @@ try {
     address.svm_family = AF_VSOCK;
     address.svm_cid = VMADDR_CID_ANY;
     socklen_t addressSize = sizeof(address);
-    wil::unique_fd socketFd{socket(AF_VSOCK, SOCK_STREAM, 0)};
+    wil::unique_fd socketFd{socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0)};
     THROW_LAST_ERROR_IF(!socketFd);
     const auto port = wslgd::SelectReservedPort(MAX_RESERVED_PORT, [&](unsigned int candidate) {
         address.svm_port = candidate;
