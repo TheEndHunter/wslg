@@ -1,0 +1,32 @@
+name: Windows WSLDVC boundary regression
+on:
+  pull_request:
+    paths:
+      - 'WSLDVCPlugin/**'
+      - '.github/workflows/windows-wsldvc.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-dvc:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build Windows plugin
+        run: msbuild WSLDVCPlugin/WSLDVCPlugin.sln /m /p:Configuration=Release /p:Platform=x64
+      - name: Test protocol framing
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /W4 /WX /EHsc WSLDVCPlugin\test-applist-framing.cpp /Fe:framing-test.exe
+          if errorlevel 1 exit /b 1
+          framing-test.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WSLDVCPlugin-x64
+          path: |
+            WSLDVCPlugin/**/WSLDVCPlugin.dll
+            WSLDVCPlugin/**/WSLDVCPlugin.pdb
+          if-no-files-found: error

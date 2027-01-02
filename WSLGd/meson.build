@@ -26,3 +26,6 @@ executable('WSLGd',
 
 child_environment_test = executable('test-child-environment', 'test-child-environment.cpp')
 test('child-environment', child_environment_test)
+
+rdp_launch_test = executable('test-rdp-launch', 'test-rdp-launch.cpp')
+test('rdp-launch', rdp_launch_test)

@@ -4,6 +4,7 @@
 #include <safeint.h>
 #include "utils.h"
 #include "rdpapplist.h"
+#include "AppListFraming.h"
 #include "WSLDVCCallback.h"
 #include "WSLDVCFileDB.h"
 
@@ -181,6 +182,10 @@ public:
         ReadUINT32(iconData->iconBpp, cur, len);
         ReadUINT32(iconData->iconFormat, cur, len);
         ReadUINT32(iconData->iconBitsLength, cur, len);
+
+        // Reject truncated icon data before allocating a file-sized buffer.
+        if (iconData->iconBitsLength > len)
+            goto Error_Read;
 
         hr = UIntAdd(sizeof(ICON_HEADER) + sizeof(BITMAPINFOHEADER), iconData->iconBitsLength, &iconData->iconFileSize);
         if (FAILED(hr)) {
@@ -1000,77 +1005,58 @@ public:
         const BYTE* cur = pBuffer;
         UINT64 len = cbSize;
 
-        if (m_bChannelClosed)
-        {
-            return S_OK;
-        }
+        if (cbSize && !pBuffer)
+            return E_INVALIDARG;
 
         EnterCriticalSection(&m_crit);
-        DebugPrint(L"OnDataReceived enter, size = %d\n", len);
+        DebugPrint(L"OnDataReceived enter, size = %lu\n", cbSize);
 
         while (len && !m_bChannelClosed)
         {
             RDPAPPLIST_HEADER appListHeader = {};
-
             hr = ReadAppListHeader(&len, &cur, &appListHeader);
             if (FAILED(hr))
+                break;
+
+            // The wire length includes the 8-byte header. Restrict each
+            // handler to this PDU rather than the whole callback buffer.
+            UINT64 payloadLen = 0;
+            if (!wslg::AppListPayloadSize(appListHeader.length, len, payloadLen))
             {
-                DebugPrint(L"Failed to read applist header\n");
+                hr = E_INVALIDARG;
                 break;
             }
+            const BYTE* payload = cur;
+            const UINT64 frameSize = payloadLen;
 
             if (appListHeader.cmdId == RDPAPPLIST_CMDID_CAPS)
-            {
-                hr = OnCaps(&len, &cur);
-                if (FAILED(hr))
-                {
-                    break;
-                }
-            }
-            else if (m_handShakeComplated == false)
-            {
-                // Caps exchange must be completed before processing
-                // any other messages.  
-                DebugPrint(L"HandShake is not completed\n");
+                hr = OnCaps(&payloadLen, &payload);
+            else if (!m_handShakeComplated)
                 hr = E_FAIL;
-                break;
-            }
             else if (appListHeader.cmdId == RDPAPPLIST_CMDID_UPDATE_APPLIST)
-            {
-                hr = OnUpdateAppList(&len, &cur);
-                if (FAILED(hr))
-                {
-                    break;
-                }
-            }
+                hr = OnUpdateAppList(&payloadLen, &payload);
             else if (appListHeader.cmdId == RDPAPPLIST_CMDID_DELETE_APPLIST)
-            {
-                hr = OnDeleteAppList(&len, &cur);
-                if (FAILED(hr))
-                {
-                    break;
-                }
-            }
+                hr = OnDeleteAppList(&payloadLen, &payload);
             else if (appListHeader.cmdId == RDPAPPLIST_CMDID_DELETE_APPLIST_PROVIDER)
             {
-                // Nothing to do.
+                // No local action, but consume the entire provider PDU.
+                payloadLen = 0;
             }
             else if (appListHeader.cmdId == RDPAPPLIST_CMDID_ASSOCIATE_WINDOW_ID)
-            {
-                hr = OnAssociateWindowId(&len, &cur);
-                if (FAILED(hr))
-                {
-                    break;
-                }
-            }
+                hr = OnAssociateWindowId(&payloadLen, &payload);
             else
-            {
-                DebugPrint(L"Unknown command id:%d, Length %d\n", appListHeader.cmdId, appListHeader.length);
                 hr = E_FAIL;
+
+            if (FAILED(hr))
+                break;
+            if (payloadLen != 0)
+            {
+                DebugPrint(L"Unexpected trailing bytes in applist command %lu\n", appListHeader.cmdId);
+                hr = E_INVALIDARG;
                 break;
             }
-
-            assert(len <= cbSize);
+            cur += frameSize;
+            len -= frameSize;
         }
 
         DebugPrint(L"OnDataReceived returns hr = %x\n", hr);
@@ -1082,15 +1068,20 @@ public:
     STDMETHODIMP 
         OnClose()
     {
-        m_bChannelClosed = true;
-
         EnterCriticalSection(&m_crit);
+        if (m_bChannelClosed)
+        {
+            LeaveCriticalSection(&m_crit);
+            return S_OK;
+        }
+        m_bChannelClosed = true;
         DebugPrint(L"OnClose enter\n");
 
         // Make sure sync mode is cancelled.
         OnSyncEnd(false);
 
-        m_spFileDB->OnClose();
+        if (m_spFileDB)
+            m_spFileDB->OnClose();
         m_spFileDB = nullptr;
 
         DebugPrint(L"OnClose returns hr = %x\n", S_OK);
