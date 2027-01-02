@@ -13,6 +13,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: microsoft/setup-msbuild@v2
+      - name: Stamp development resource version
+        shell: pwsh
+        run: |
+          $path = Join-Path $PWD 'WSLDVCPlugin/WSLDVCPlugin.rc'
+          $rc = [IO.File]::ReadAllText($path)
+          $rc = $rc.Replace('__FILEVERSION_COMMAS__', '0,0,0,0').Replace('__FILEVERSION_DOTS__', '0.0.0.0').Replace('__INFORMATIONAL_VERSION__', "dev-$env:GITHUB_SHA")
+          [IO.File]::WriteAllText($path, $rc, [Text.Encoding]::Unicode)
       - name: Build Windows plugin
         run: msbuild WSLDVCPlugin/WSLDVCPlugin.sln /m /p:Configuration=Release /p:Platform=x64
       - name: Test protocol framing
