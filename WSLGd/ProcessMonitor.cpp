@@ -3,6 +3,9 @@
 #include "ProcessMonitor.h"
 #include "common.h"
 #include "ChildEnvironment.h"
+#include <climits>
+#include <cstdlib>
+#include <fcntl.h>
 
 wslgd::ProcessMonitor::ProcessMonitor(const char* userName)
 {
@@ -40,6 +43,19 @@ int wslgd::ProcessMonitor::LaunchProcess(
 
         // Child-specific settings override inherited values rather than duplicating keys.
         auto environments = wslgd::BuildChildEnvironment(environ, env);
+
+        // The parent retains a CLOEXEC listener for Weston restarts.
+        // Only an explicit per-child USE_VSOCK override authorizes inheritance.
+        for (const auto& entry : env) {
+            if (entry.compare(0, 10, "USE_VSOCK=") == 0) {
+                char* end = nullptr;
+                const long fd = strtol(entry.c_str() + 10, &end, 10);
+                THROW_ERRNO_IF(EINVAL, *end != '\0' || end == entry.c_str() + 10 || fd < 0 || fd > INT_MAX);
+                const int flags = fcntl(static_cast<int>(fd), F_GETFD);
+                THROW_LAST_ERROR_IF(flags < 0);
+                THROW_LAST_ERROR_IF(fcntl(static_cast<int>(fd), F_SETFD, flags & ~FD_CLOEXEC) < 0);
+            }
+        }
 
         // Set user settings.
         THROW_LAST_ERROR_IF(setgid(m_user->pw_gid) < 0);
