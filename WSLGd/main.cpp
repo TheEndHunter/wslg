@@ -5,6 +5,7 @@
 #include "ProcessMonitor.h"
 #include "FontMonitor.h"
 #include "RdpLaunch.h"
+#include <fstream>
 
 #define CONFIG_FILE ".wslgconfig"
 #define MSRDC_EXE "msrdc.exe"
@@ -331,6 +332,16 @@ try {
         }
     } else {
         LOG_ERROR("RDP shared memory disabled or host object path missing; using non-shared-memory graphics.");
+    }
+
+    // Linux 7.x can isolate AF_VSOCK by network namespace. The host
+    // Hyper-V transport requires global mode; do not change namespace policy.
+    std::ifstream vsockModeFile("/proc/sys/net/vsock/ns_mode");
+    std::string vsockMode;
+    if (vsockModeFile >> vsockMode) {
+        LOG_INFO("AF_VSOCK namespace mode: %s", vsockMode.c_str());
+        if (vsockMode != "global")
+            LOG_ERROR("Host RDP connections require a global AF_VSOCK namespace");
     }
 
     // Create a listening vsock in the reserved port range to be used for the RDP connection.

@@ -17,3 +17,23 @@ The Windows WSL service provisions the VM, optional virtiofs DAX shared memory a
 4. Test native Wayland SHM and X11, app-list updates and window association. Compare stock host DVC DLL vs the rebuilt plugin (same RDP client and system image).
 5. Compare known-good stock kernel and 7.3 kernel against the same host and WSLg image. Verify /dev/dxg, D3D12 adapter selection, host WDDM feature results and virtiofs DAX mapping. Capture host and guest statuses separately. Do not equate unsupported optional queries with fatal GPU errors.
 6. Only after these tests pass advance to Waydroid, explicit synchronization/DMA-BUF work and ARM64.
+
+## Linux 7.3 transport/API comparison
+
+Compared `net/vmw_vsock/hyperv_transport.c` directly with Microsoft's
+linux-msft-wsl-6.18.y source. The service-ID mapping and VMBus channel
+opening path remain intact; the removed sk_acceptq_added call is now
+performed by vsock_enqueue_accept in the core. Restoring the old call would
+double-count the accept queue. The 7.3 transport also adds a global
+network-namespace requirement. The initial namespace defaults to global;
+child namespaces inherit their parent's child_ns_mode. This is a new
+compatibility boundary worth observing from the system distro, especially
+when containers or systemd create namespaces. WSLGd now logs the active
+mode; it does not weaken namespace isolation.
+
+The virtio-fs 7.3 implementation includes queue-full handling under the
+queue lock, zeroed reply regions, refcount/API updates and retry of
+GFP_ATOMIC allocation failures. The inspected direct-access callback
+retains the DAX logic. These changes are not evidence of missing
+Microsoft patches. Validate actual DAX mappings using the shared-memory
+A/B switch before proposing driver changes.
