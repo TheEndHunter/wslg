@@ -405,6 +405,8 @@ RUN /usr/bin/meson setup --prefix=${PREFIX} --libdir=lib build \
         --buildtype=${BUILDTYPE} && \
     ninja -C build -j8 install
 
+RUN /usr/bin/meson test -C build --print-errorlogs child-environment
+
 RUN /work/debuginfo/strip_debuginfo.sh "WSLGd" "/work/debuginfo/WSLGd.list"
 
 # Merge installed files, including split debug information, before packaging.
@@ -572,6 +574,15 @@ FROM runtime-base-${AZURE_LINUX_MAJOR} AS runtime
 RUN useradd -u 1000 --create-home wslg && \
     mkdir /home/wslg/.config && \
     chown wslg /home/wslg/.config
+
+# PulseAudio is built from source rather than installed as an RPM. Provide
+# the service identity referenced by its D-Bus policy without running it as root.
+RUN set -eu; \
+    if ! getent group pulse >/dev/null; then groupadd --system pulse; fi; \
+    if ! getent passwd pulse >/dev/null; then \
+        useradd --system --gid pulse --home-dir /var/run/pulse --shell /sbin/nologin pulse; \
+    fi; \
+    getent passwd pulse >/dev/null
 
 # Copy config files.
 COPY config/wsl.conf /etc/wsl.conf
